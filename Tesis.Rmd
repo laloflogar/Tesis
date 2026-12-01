@@ -61,6 +61,11 @@ Los cambios de la revisión se marcan en el código con `# [Rev. 2026-09-15]`. L
 29. La función de valores críticos por bootstrap se generaliza: recibe la prueba a recalcular y descarta las repeticiones en las que el algoritmo iterativo no converge, informando cuántas fueron válidas.
 30. Nuevo Bloque 6: se plantean y estiman **tres escenarios** para el espacio de cointegración (A: sin restricciones; B: sólo UIP y OUT; C: las cuatro relaciones de CCH), con su prueba LR, valores críticos bootstrap, vectores de cointegración, velocidades de ajuste y una guía de decisión. **La elección entre los tres escenarios es tuya, Víctor.**
 
+**2026-12-01: correcciones al escenario B**
+
+31. Nuevo Bloque 7b (Secciones 0 a 6 de `correcciones_escenario_B.R`): VECM del escenario B con los escalones D091, D121, D151 y S2002 restringidos al espacio de cointegración y constante libre (`ajuste_b_esc`), rango con la misma especificación, valores críticos por bootstrap (`boot_b`), errores de equilibrio, impulso-respuesta y estabilidad recursiva.
+32. Las Tablas 4.24, 4.25 y 4.27 y las Figuras 4.1 a 4.8 usan `ajuste_b_esc` en lugar de `ajuste_b_eco`. `ajuste_b_eco` se conserva en el Bloque 7.
+
 #Bloque 1: Obtención y transformación de los datos
 
 Importar librerías y datos para el periodo 2000T4-2025T4
@@ -72,7 +77,7 @@ Importar librerías y datos para el periodo 2000T4-2025T4
 if (!require("pacman")) install.packages("pacman")
 # [Rev. 2026-09-15] Se agrega strucchange para la búsqueda de cambios estructurales (Bloque 3)
 # Original: pacman::p_load(tibble, seasonal, tidyverse, readxl, readr, scales, forecast, feasts, tsibble, xts, zoo, ARDL, urca, tseries, vars)
-pacman::p_load(tibble, seasonal, tidyverse, readxl, readr, scales, forecast, feasts, tsibble, xts, zoo, ARDL, urca, tseries, vars, strucchange, sandwich, lmtest, ggplot2, dplyr, mFilter, ggtext, purrr, gt)
+pacman::p_load(tibble, seasonal, tidyverse, readxl, readr, scales, forecast, feasts, tsibble, xts, zoo, ARDL, urca, tseries, vars, strucchange, sandwich, lmtest, ggplot2, dplyr, mFilter, ggtext, purrr, gt, webshot2, chromote)
 
 
 ```
@@ -980,27 +985,27 @@ grafica_eq <- function(serie_1, serie_2,
     )
 }
 
-# ---- 3. Configuración de las cuatro gráficas ----
+# ---- 3. Configuración de las cuatro figura ----
 # col = nombre de la columna de Ldatos que va en el eje izquierdo
 relaciones <- list(
   list(col = "p", eq = Eq_ppp, nombre = "p_t", eq_nombre = "Eq. PPP",
-       titulo = "Gráfica 4.1",
+       titulo = "Figura 4.1",
        subtitulo = "Nivel de precios y relación de equilibrio de PPP (ARDL)"),
 
   list(col = "e", eq = Eq_UIP, nombre = "e_t", eq_nombre = "Eq. UIP",       # <- ajusta "e"
-       titulo = "Gráfica 4.2",
+       titulo = "Figura 4.2",
        subtitulo = "Tipo de cambio y relación de equilibrio de UIP (ARDL)"),
 
   list(col = "m", eq = Eq_MD,  nombre = "m_t", eq_nombre = "Eq. MD",        # <- ajusta "m"
-       titulo = "Gráfica 4.3",
+       titulo = "Figura 4.3",
        subtitulo = "Agregado monetario y relación de equilibrio de demanda de dinero (ARDL)"),
 
   list(col = "y", eq = Eq_OUT, nombre = "y_t", eq_nombre = "Eq. OUT",
-       titulo = "Gráfica 4.4",
+       titulo = "Figura 4.4",
        subtitulo = "PIB de México y relación de equilibrio ingreso doméstico-externo (ARDL)")
 )
 
-# ---- 4. Generar las cuatro gráficas ----
+# ---- 4. Generar las cuatro figura ----
 graficas_eq <- lapply(relaciones, function(r) {
   if (!r$col %in% names(Ldatos))
     stop("No existe la columna '", r$col, "' en Ldatos. Ajusta 'col' en la lista 'relaciones'.")
@@ -1014,10 +1019,11 @@ graficas_eq[[2]]   # UIP
 graficas_eq[[3]]   # MD
 graficas_eq[[4]]   # OUT
 
-# ---- 5. (Opcional) Guardar cada gráfica ----
-for (i in seq_along(graficas_eq))
-   ggsave(sprintf("grafica_%d.png", 10 + i), graficas_eq[[i]],
-          width = 7, height = 4.5, dpi = 300, bg = "white")
+# ---- 5. (Opcional) Guardar cada figura ----
+for (i in seq_along(graficas_eq)) {
+  ggsave(sprintf("figura_4.%d.png", i), graficas_eq[[i]],
+         width = 7, height = 4.5, dpi = 300, bg = "white")
+}
 
 # ---- 6. (Opcional) Las cuatro en una cuadrícula 2x2 ----
 # library(patchwork)
@@ -1652,37 +1658,69 @@ ajuste_b_eco <- rotar_base_b(ajuste_b)
 round(ajuste_b_eco$beta, 3)     # columnas 1 y 2: UIP y OUT con su constante
 
 ```
-Estabilidad recursiva de β (Hansen-Johansen, Fig. 9 de CCH)
+
+
+Funciones irf
+<!-- [Rev. 2026-12-01] Este chunk estaba al inicio del Bloque 9; se movió aquí porque la Tabla 4.26 (Bloque 8) usa irf_todas. -->
 ```{r}
 
-estabilidad_recursiva <- function(beta_completo, t_ini = 60, n_cv = 500) {
-  T_obs <- nrow(y_mat)
-  prueba_b <- function(cj, r) blrtest(cj, H = beta_completo, r = r)@teststat
-  # Valor crítico bootstrap bajo el modelo B, como CCH escalan su figura
-  set.seed(2017)
-  cv <- quantile(valores_criticos_lr(escenario_b, rango_vecm, prueba_b, n_cv), 0.95, na.rm = TRUE)
-
-  lr_t <- sapply(t_ini:T_obs, function(t) {
-    dum <- x_mat[1:t, , drop = FALSE]; dum <- dum[, apply(dum, 2, var) > 0, drop = FALSE]
-    tryCatch({
-      cj <- ca.jo(y_mat[1:t, ], type = "trace", ecdet = "const", K = 2, dumvar = if (ncol(dum)) dum else NULL)
-      as.numeric(prueba_b(cj, rango_vecm))
-    }, error = function(e) NA_real_)
-  })
-  data.frame(obs = t_ini:T_obs, LR = lr_t, LR_escalado = lr_t / cv)
-}
-
-rec_b <- estabilidad_recursiva(ajuste_b_eco$beta)
-ggplot(rec_b, aes(obs, LR_escalado)) + geom_line() + geom_hline(yintercept = 1, linetype = 2) +
-  labs(x = "Observación final de la muestra recursiva", y = "LR / valor crítico bootstrap (5%)") + theme_classic()
-
-```
-IRF a un choque de política monetaria (orden (5.1) de CCH), con bandas 16-84%
-```{r}
-
-choque_pb <- 1 
 orden_cholesky <- c("r_usa", "y_usa", "ti", "p", "r", "dif_e", "y", "m")   # CCH ec. 5.1
+choque_pb <- 0.25 * log(1 + 1/100)
 choque <- "r"; horizonte <- 40; n_sorteos <- 5000
+
+
+etiquetas_irf <- c(
+  p      = "Precios (p)",
+  r      = "Tasa de interés (r)",
+  y      = "Producto (y)",
+  m      = "Saldos reales (m)",
+  e      = "Tipo de cambio (e)",
+  inflac = "Inflación (Δp)"
+)
+
+
+
+
+# Estilo común de las figura de IRF 
+tema_irf <- list(
+  theme_minimal(),
+  theme(
+    text = element_text(family = "serif"),
+    legend.position = "bottom",
+    legend.justification = c(0.5, 1),
+    legend.margin = margin(t = -5, unit = "pt"),
+    legend.background = element_rect(fill = "white", color = "white"),
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    plot.subtitle = element_text(face = "italic", hjust = 0.5),
+    plot.caption  = ggtext::element_markdown(size = 12, hjust = 0),
+    strip.text = element_text(face = "bold"),
+    panel.background = element_rect(fill = "white", color = NA),
+    plot.background = element_rect(fill = "white", color = NA),
+    axis.line = element_line(color = "black"),
+    axis.ticks = element_line(color = "black"),
+    axis.text = element_text(color = "black"),
+    panel.grid = element_blank()
+  )
+)
+
+# fun = función que arma las respuestas (irf_desde para la figura 3.1, irf_r_desde para la 3.2)
+irf_escenario <- function(ajuste, nombre, fun = irf_desde) {
+  stopifnot(identical(sub("\\.d$", "", colnames(coef(ajuste$rlm))), vars_endogenas))
+  b8 <- ajuste$beta[1:k, , drop = FALSE]; cf <- coef(ajuste$rlm)
+  res <- residuals(ajuste$rlm); nobs <- nrow(res); S <- crossprod(res)
+  pt <- with(var_desde_coef(cf, b8), fun(A1, A2, S / nobs))
+  V <- vcov(ajuste$rlm); gl <- nobs - nrow(cf)
+  set.seed(2017)
+  dr <- MASS::mvrnorm(n_sorteos, as.vector(cf), V)
+  sim <- vapply(seq_len(n_sorteos), function(i) {
+    Wi <- rWishart(1, gl, solve(S))[, , 1]
+    v <- var_desde_coef(matrix(dr[i, ], nrow(cf), dimnames = dimnames(cf)), b8)
+    fun(v$A1, v$A2, solve(Wi))
+  }, matrix(0, nrow(pt), horizonte + 1))            
+  purrr::map_dfr(rownames(pt), function(vn) data.frame(
+    escenario = nombre, variable = vn, h = 0:horizonte, irf = pt[vn, ],
+    lo = apply(sim[vn, , ], 1, quantile, .16), hi = apply(sim[vn, , ], 1, quantile, .84)))
+}
 
 var_desde_coef <- function(cf, b8) {
   i_ect <- grep("^ect", rownames(cf)); i_dl <- match(paste0(vars_endogenas, ".dl1"), rownames(cf))
@@ -1699,53 +1737,390 @@ irf_desde <- function(A1, A2, Sigma, H = horizonte) {
   for (h in 2:H) Phi[, , h + 1] <- A1o %*% Phi[, , h] + A2o %*% Phi[, , h - 1]
   escala <- choque_pb / P[j, j]
   out <- sapply(0:H, function(h) Phi[, , h + 1] %*% (escala * P[, j])); rownames(out) <- orden_cholesky
-  rbind(out[c("p", "r", "y", "m"), ], e = cumsum(out["dif_e", ]))   # e en nivel = acumulada de dif_e
+  rbind(out[c("p", "r", "y", "m"), ],
+        e      = cumsum(out["dif_e", ]),             # e en nivel = acumulada de dif_e
+        inflac = diff(c(0, out["p", ])))             # inflación trimestral = Δp (p en t = -1 es 0)
 }
+# [Rev. 2026-12-01] irf_todas se calcula después de las correcciones del escenario B (Bloque 7b),
+# porque el escenario B ahora es ajuste_b_esc.
 
-irf_escenario <- function(ajuste, nombre) {
-  stopifnot(identical(sub("\\.d$", "", colnames(coef(ajuste$rlm))), vars_endogenas))
-  b8 <- ajuste$beta[1:k, , drop = FALSE]; cf <- coef(ajuste$rlm)
-  res <- residuals(ajuste$rlm); nobs <- nrow(res); S <- crossprod(res)
-  pt <- with(var_desde_coef(cf, b8), irf_desde(A1, A2, S / nobs))
-  V <- vcov(ajuste$rlm); gl <- nobs - nrow(cf)
-  set.seed(2017)
-  dr <- MASS::mvrnorm(n_sorteos, as.vector(cf), V)
-  sim <- vapply(seq_len(n_sorteos), function(i) {
-    Wi <- rWishart(1, gl, solve(S))[, , 1]
-    v <- var_desde_coef(matrix(dr[i, ], nrow(cf), dimnames = dimnames(cf)), b8)
-    irf_desde(v$A1, v$A2, solve(Wi))
-  }, matrix(0, 5, horizonte + 1))
-  d <- function(v, ...) as.data.frame.table(v)
-  purrr::map_dfr(rownames(pt), function(vn) data.frame(
-    escenario = nombre, variable = vn, h = 0:horizonte, irf = pt[vn, ],
-    lo = apply(sim[vn, , ], 1, quantile, .16), hi = apply(sim[vn, , ], 1, quantile, .84)))
-}
-
-irf_todas <- dplyr::bind_rows(irf_escenario(ajuste_a, "A: β libre"),
-                               irf_escenario(ajuste_b_eco, "B: UIP y OUT"),
-                               irf_escenario(ajuste_c, "C: CCH"))
-
-grafica_irf <- ggplot(irf_todas, aes(h, irf, colour = escenario, fill = escenario)) +
-  geom_ribbon(aes(ymin = lo, ymax = hi), alpha = .12, colour = NA) + geom_line() +
-  geom_hline(yintercept = 0, linewidth = .3) +
-  facet_wrap(~variable, scales = "free_y") +
-  labs(x = "Trimestres", y = "Respuesta a un choque de 1 d.e. en r") + theme_classic()
-ggsave("irf_choque_politica.png", grafica_irf, width = 10, height = 6, dpi = 300)
 
 ```
 
 
 
+#Bloque 7b: Correcciones al escenario B (escalones restringidos)
+
+<!-- [Rev. 2026-12-01] Correcciones de correcciones_escenario_B.R (revisión 2026-11-30). Los escalones D091, D121, D151 y S2002 entran restringidos al espacio de cointegración y la constante es libre. Las Tablas 4.24, 4.25 y 4.27 y las Figuras 4.1 a 4.4 usan ajuste_b_esc en lugar de ajuste_b_eco. Tarda unos 15-20 minutos (bootstrap de 1,000 repeticiones y simulación de la traza). -->
+
+Sección 0. Arreglos menores
+```{r}
+
+# ---- Sección 0. Arreglos menores --------------------------------------------
+# (a) choque_pb <- 0.25 * log(1 + 1/100) ya está en el chunk "Funciones irf" (100 p.b. anuales).
+# (b) tema_irf está en "Funciones irf", la Tabla 4.26 corre después de irf_todas y el ggsave()
+#     de la Figura 3.5 guarda figura_3.5: ya estaban corregidos.
+# tc_en_nivel y centrar_errores se definen aquí porque la Sección 4 los usa (antes estaban en la Figura 4.2).
+centrar_errores <- TRUE   # con la constante libre, centrar es lo correcto (Sección 4)
+tc_en_nivel     <- TRUE   # TRUE: e en nivel en el panel UIP de la Figura 4.2; FALSE: dif_e
+
+```
+
+Sección 1. Funciones: VECM con escalones restringidos
+```{r}
+
+# ---- Sección 1. Funciones: VECM con escalones restringidos -------------------
+
+# Construye las matrices del VECM en la forma de urca (spec = "longrun", K = 2):
+#   Δz_t = α β' (z_{t-2}, 1, S_{t-2}) + Γ Δz_{t-1} + Σ ΔS_{t-i} + impulsos + exógenas + ε_t
+# Los ΔS (impulsos en las fechas de cada quiebre) entran sin restricción, como
+# indican Johansen, Mosconi y Nielsen (2000). Para S2002 coinciden con D202 y
+# D203, así que esas dos columnas se descartan solas por colinealidad.
+matrices_vecm <- function(datos, endogenas, escalones, exogenas, impulsos = character(0), K = 2,
+                          constante = c("libre", "restringida")) {
+  constante <- match.arg(constante)
+  z <- as.matrix(datos[, endogenas])
+  S <- as.matrix(datos[, escalones, drop = FALSE])
+  T_ <- nrow(z); t <- (K + 1):T_
+  Z0 <- z[t, ] - z[t - 1, ]
+  colnames(Z0) <- paste0(endogenas, ".d")
+  ZK <- if (constante == "restringida") cbind(z[t - K, ], constant = 1, S[t - K, , drop = FALSE]) else
+                                           cbind(z[t - K, ], S[t - K, , drop = FALSE])
+  dl <- do.call(cbind, lapply(1:(K - 1), function(i) {
+    m <- z[t - i, ] - z[t - i - 1, ]; colnames(m) <- paste0(endogenas, ".dl", i); m }))
+  dS <- do.call(cbind, lapply(0:(K - 1), function(i) {
+    m <- S[t - i, , drop = FALSE] - S[t - i - 1, , drop = FALSE]
+    colnames(m) <- paste0("d", escalones, "_", i); m }))
+  otros <- as.matrix(datos[t, c(impulsos, exogenas), drop = FALSE])
+  Z1 <- cbind(dl, dS, otros)
+  if (constante == "libre") Z1 <- cbind(constante = 1, Z1)
+  # Quita columnas constantes o colineales (p. ej., D202 y D203 frente a dS2002)
+  Z1 <- Z1[, apply(Z1, 2, function(x) any(x != 0)), drop = FALSE]
+  q <- qr(Z1); Z1 <- Z1[, sort(q$pivot[seq_len(q$rank)]), drop = FALSE]
+  list(Z0 = Z0, ZK = ZK, Z1 = Z1, n = length(endogenas), t = t, constante = constante)
+}
+
+momentos <- function(M) {
+  R0 <- qr.resid(qr(M$Z1), M$Z0); RK <- qr.resid(qr(M$Z1), M$ZK); N <- nrow(R0)
+  list(S00 = crossprod(R0)/N, SKK = crossprod(RK)/N, SK0 = crossprod(RK, R0)/N, N = N)
+}
+
+# log|Ω(β)|: determinante de la varianza de los residuos dado β
+logdet_omega <- function(S, beta) {
+  A <- S$SKK %*% beta
+  as.numeric(determinant(S$S00 - t(S$SK0) %*% beta %*% solve(t(beta) %*% A, t(beta) %*% S$SK0))$modulus)
+}
+
+# Regresión de rango reducido: los n mejores vectores en sp(H), dados los demás (b_otros)
+rrr_condicional <- function(S, H, b_otros = NULL, n = 1) {
+  SKK <- S$SKK; SK0 <- S$SK0; S00 <- S$S00
+  if (!is.null(b_otros) && ncol(b_otros) > 0) {
+    P <- SKK %*% b_otros %*% solve(t(b_otros) %*% SKK %*% b_otros)
+    S00 <- S00 - t(SK0) %*% b_otros %*% solve(t(b_otros) %*% SKK %*% b_otros, t(b_otros) %*% SK0)
+    SK0 <- SK0 - P %*% t(b_otros) %*% S$SK0
+    SKK <- SKK - P %*% t(b_otros) %*% S$SKK
+  }
+  M11 <- t(H) %*% SKK %*% H; M10 <- t(H) %*% SK0
+  # Raíz inversa de M11 en su parte de rango completo (al condicionar en b_otros,
+  # las direcciones de b_otros quedan con varianza cero y se excluyen)
+  e11 <- eigen((M11 + t(M11))/2, symmetric = TRUE)
+  pos <- e11$values > 1e-10 * max(e11$values)
+  Ci <- e11$vectors[, pos, drop = FALSE] %*% diag(1/sqrt(e11$values[pos]), sum(pos))
+  E <- eigen(t(Ci) %*% M10 %*% solve(S00, t(M10)) %*% Ci, symmetric = TRUE)
+  list(beta = H %*% Ci %*% E$vectors[, 1:n, drop = FALSE], valores = E$values)
+}
+
+# Estimación con restricciones vector por vector: β = (H1 φ1, ..., Hj φj, ψ libres).
+# Algoritmo de conmutación (Johansen, 1995, cap. 7): cada paso no puede empeorar
+# la verosimilitud, así que si se arranca de un β que cumple las restricciones el
+# resultado nunca es peor que ese punto de partida. Se usan varios arranques.
+estimar_restringido <- function(S, H_lista, r, inicios = list(), n_aleatorios = 10, tol = 1e-10, max_iter = 2000) {
+  p1 <- nrow(S$SKK); j <- length(H_lista); r_libre <- r - j
+  if (length(inicios) == 0 || n_aleatorios > 0) {
+    inicios <- c(inicios, list(sapply(H_lista, function(H) H[, 1])),
+                 lapply(seq_len(n_aleatorios), function(i) sapply(H_lista, function(H) H %*% rnorm(ncol(H)))))
+  }
+  mejor <- NULL
+  for (b0 in inicios) {
+    beta <- matrix(0, p1, r); beta[, 1:j] <- b0[, 1:j]
+    if (r_libre > 0) beta[, (j + 1):r] <- rrr_condicional(S, diag(p1), beta[, 1:j, drop = FALSE], r_libre)$beta
+    ld_ant <- Inf
+    for (it in 1:max_iter) {
+      for (i in 1:j) beta[, i] <- rrr_condicional(S, H_lista[[i]], beta[, -i, drop = FALSE], 1)$beta
+      if (r_libre > 0) beta[, (j + 1):r] <- rrr_condicional(S, diag(p1), beta[, 1:j, drop = FALSE], r_libre)$beta
+      ld <- logdet_omega(S, beta)
+      if (abs(ld_ant - ld) < tol) break
+      ld_ant <- ld
+    }
+    if (is.null(mejor) || ld < mejor$logdet) mejor <- list(beta = beta, logdet = ld, iter = it)
+  }
+  mejor
+}
+
+# Normaliza cada vector restringido en su variable de referencia (UIP en dif_e, OUT en y)
+normalizar <- function(beta, filas) {
+  for (i in seq_along(filas)) beta[, i] <- beta[, i] / beta[filas[i], i]
+  beta
+}
+
+# Estimación completa de un escenario con formato de cajorls(): $beta y $rlm
+vecm_escalones <- function(M, H_lista, r, nombres_ect, filas_norm, inicios = list(), n_aleatorios = 10) {
+  S <- momentos(M)
+  sin_r <- rrr_condicional(S, diag(ncol(M$ZK)), NULL, r)
+  logdet_libre <- as.numeric(determinant(S$S00)$modulus) + sum(log(1 - sin_r$valores[1:r]))
+  est <- estimar_restringido(S, H_lista, r, inicios, n_aleatorios)
+  beta <- est$beta; rownames(beta) <- colnames(M$ZK)
+  beta <- normalizar(beta, filas_norm); colnames(beta) <- nombres_ect
+  ect <- M$ZK %*% beta
+  X <- cbind(ect, M$Z1); Y <- M$Z0
+  rlm <- lm(Y ~ 0 + X)
+  rownames(rlm$coefficients) <- sub("^X", "", rownames(rlm$coefficients))
+  # Grados de libertad: Σ (p1 - r + 1 - s_i) sobre los vectores restringidos
+  gl <- sum(sapply(H_lista, function(H) ncol(M$ZK) - r + 1 - ncol(H)))
+  list(beta = beta, rlm = rlm, LR = S$N * (est$logdet - logdet_libre), gl = gl,
+       logdet = est$logdet, logdet_libre = logdet_libre, valores = sin_r$valores, S = S, M = M)
+}
+
+# Matrices H por vector (filas = variables, constante y escalones)
+matriz_H <- function(filas, columnas) {
+  H <- matrix(0, length(filas), length(columnas), dimnames = list(filas, names(columnas)))
+  for (j in seq_along(columnas)) for (v in names(columnas[[j]])) H[v, j] <- columnas[[j]][[v]]
+  H
+}
+
+
+```
+
+Sección 2. Estimación del escenario B con escalones restringidos
+```{r}
+
+# ---- Sección 2. Estimación del escenario B con escalones restringidos -------
+# Constante LIBRE (fuera de β). Las series p, m, ti, y e y_usa tienen deriva
+# (crecen en promedio entre 0.4% y 1.7% por trimestre). Con ecdet = "const" la
+# constante sólo puede estar dentro de β, el modelo no admite deriva y, para
+# acomodarla, el estimador vuelve casi "constante pura" a una de las
+# combinaciones de β. Eso deja sin identificar la constante de cada relación
+# (por eso el error de OUT salía alrededor de 7 y había que recentrarlo).
+# Sin tendencia en β, como CCH. Las medias de UIP y OUT las absorbe la
+# constante libre, así que los errores se reportan centrados.
+
+escalones_b   <- c("D091", "D121", "D151", "S2002")      # restringidos al espacio de cointegración
+impulsos_b    <- c("D202", "D203")                        # coinciden con ΔS2002: se descartan solos
+exogenas_b    <- c("d_wti_l1", "d_pp_usa_l1", "d_ted_l1")
+rango_b       <- 4                                        # ver la Sección 2b
+
+M_b <- matrices_vecm(datos_var_sub, vars_endogenas, escalones_b, exogenas_b, impulsos_b, K = 2, constante = "libre")
+filas_beta <- colnames(M_b$ZK)
+
+# UIP: dif_e - r + r_usa (sin escalones)
+H_uip <- matriz_H(filas_beta, list(UIP = c(dif_e = 1, r = -1, r_usa = 1)))
+# OUT: y - y_usa + escalones (CCH ponen D091, D121 y D151 en OUT; S2002 es el de la pandemia)
+H_out <- matriz_H(filas_beta, list(OUT = c(y = 1, y_usa = -1),
+                                   D091 = c(D091 = 1), D121 = c(D121 = 1), D151 = c(D151 = 1), S2002 = c(S2002 = 1)))
+
+set.seed(2017)
+ajuste_b_esc <- vecm_escalones(M_b, list(H_uip, H_out), rango_b,
+                               nombres_ect = c("ect_UIP", "ect_OUT", if (rango_b > 2) paste0("ect_libre", 1:(rango_b - 2))),
+                               filas_norm = c("dif_e", "y"))
+
+cat("LR de las restricciones UIP y OUT:", round(ajuste_b_esc$LR, 2),
+    " g.l. =", ajuste_b_esc$gl, " valor-p asintótico =", signif(1 - pchisq(ajuste_b_esc$LR, ajuste_b_esc$gl), 3), "\n")
+print(round(ajuste_b_esc$beta[, 1:2], 4))   # columnas UIP y OUT en base económica
+
+
+```
+
+Sección 2b. Rango de cointegración con la misma especificación
+```{r}
+
+# ---- Sección 2b. Rango de cointegración con la misma especificación ----------
+# La traza del sistema parcial (Bloque 4) también tenía la constante restringida.
+# Se repite con la constante libre, con los escalones restringidos y con
+# valores críticos simulados con caminatas aleatorias con deriva.
+traza_parcial_libre <- function(x, x_exo, D_restr, U, k = 2) {
+  n <- ncol(x); m <- ncol(x_exo); z <- cbind(x, x_exo); T_ <- nrow(z)
+  dz <- diff(z); dD <- diff(D_restr); t_idx <- (k + 1):T_
+  Y0 <- dz[t_idx - 1, 1:n, drop = FALSE]
+  Z1 <- cbind(z[t_idx - 1, ], D_restr[t_idx - 1, , drop = FALSE])           # sin constante
+  Z2 <- cbind(1, dz[t_idx - 1, (n + 1):(n + m), drop = FALSE],               # constante libre
+              dD[t_idx - 1, , drop = FALSE], U[t_idx, , drop = FALSE])
+  for (i in seq_len(k - 1)) Z2 <- cbind(Z2, dz[t_idx - 1 - i, , drop = FALSE])
+  q <- qr(Z2); Z2 <- Z2[, q$pivot[seq_len(q$rank)], drop = FALSE]
+  R0 <- qr.resid(qr(Z2), Y0); R1 <- qr.resid(qr(Z2), Z1); N <- length(t_idx)
+  S00 <- crossprod(R0)/N; S11 <- crossprod(R1)/N; S01 <- crossprod(R0, R1)/N
+  l <- sort(Re(eigen(solve(S11, t(S01)) %*% solve(S00, S01), only.values = TRUE)$values), decreasing = TRUE)[1:n]
+  tibble(Rango = 0:(n - 1), Traza = sapply(0:(n - 1), function(r) -N * sum(log(1 - l[(r + 1):n]))))
+}
+
+x_end <- as.matrix(datos_var_sub[, c("y", "p", "dif_e", "r", "m", "ti")])
+x_dex <- as.matrix(datos_var_sub[, c("y_usa", "r_usa")])
+D_r   <- as.matrix(datos_var_sub[, escalones_b])
+U_l   <- as.matrix(datos_var_sub[, c(impulsos_b, exogenas_b)])
+traza_obs <- traza_parcial_libre(x_end, x_dex, D_r, U_l)
+
+set.seed(2017)
+n_rep_traza <- 2000
+caminata <- function(T_, n) apply(matrix(rnorm(T_ * n) + 0.5, ncol = n), 2, cumsum)   # con deriva
+traza_sim <- sapply(0:(ncol(x_end) - 1), function(r0) replicate(n_rep_traza,
+  traza_parcial_libre(caminata(nrow(x_end), ncol(x_end) - r0), caminata(nrow(x_end), 2), D_r, U_l)$Traza[1]))
+tabla_rango_libre <- traza_obs %>% mutate(
+  CV_95 = apply(traza_sim, 2, quantile, 0.95),
+  Valor_p = sapply(seq_along(Traza), function(i) mean(traza_sim[, i] >= Traza[i])))
+print(tabla_rango_libre)
+# Si el rango resulta 3 en lugar de 4, cambiar rango_b <- 3: el escenario B
+# queda con UIP, OUT y un vector libre, y el resto del código no cambia.
+
+
+```
+
+Sección 3. Valores críticos por bootstrap paramétrico
+```{r}
+
+# ---- Sección 3. Valores críticos por bootstrap paramétrico -------------------
+# Se simula desde el modelo restringido y en cada repetición se reestima. La
+# estimación restringida arranca, entre otros puntos, del β verdadero de la
+# simulación, de modo que el algoritmo no puede quedarse en un máximo local peor
+# que ese punto. (Con bh6lrtest esto fallaba en ~1 de cada 4 repeticiones y
+# inflaba el valor crítico de 92.8.)
+simular_escalones <- function(ajuste, datos, endogenas, escalones, exogenas, impulsos, K = 2) {
+  M <- ajuste$M; cf <- coef(ajuste$rlm); beta <- ajuste$beta
+  res <- residuals(ajuste$rlm); Sigma <- crossprod(res)/nrow(res)
+  z <- as.matrix(datos[, endogenas]); T_ <- nrow(z); n <- ncol(z)
+  i_ect <- grep("^ect", rownames(cf)); i_dl <- match(paste0(endogenas, ".dl1"), rownames(cf))
+  i_det <- setdiff(seq_len(nrow(cf)), c(i_ect, i_dl))          # ΔS, impulsos y exógenas observados
+  det <- M$Z1[, rownames(cf)[i_det], drop = FALSE] %*% cf[i_det, , drop = FALSE]
+  S <- as.matrix(datos[, escalones, drop = FALSE])
+  e <- matrix(rnorm((T_ - K) * n), ncol = n) %*% chol(Sigma)
+  zs <- z
+  for (s in seq_along(M$t)) {
+    t <- M$t[s]
+    nivel <- if (M$constante == "restringida") c(zs[t - K, ], 1, S[t - K, ]) else c(zs[t - K, ], S[t - K, ])
+    dz <- nivel %*% beta %*% cf[i_ect, , drop = FALSE] +
+          (zs[t - 1, ] - zs[t - 2, ]) %*% cf[i_dl, , drop = FALSE] + det[s, ] + e[s, ]
+    zs[t, ] <- zs[t - 1, ] + dz
+  }
+  out <- datos; out[, endogenas] <- zs; out
+}
+
+bootstrap_b <- function(ajuste, H_lista, n_rep = 1000, ...) {
+  beta_dgp <- ajuste$beta
+  t(replicate(n_rep, {
+    datos_sim <- simular_escalones(ajuste, datos_var_sub, vars_endogenas, escalones_b, exogenas_b, impulsos_b)
+    M_s <- matrices_vecm(datos_sim, vars_endogenas, escalones_b, exogenas_b, impulsos_b)
+    S_s <- momentos(M_s)
+    v <- rrr_condicional(S_s, diag(ncol(M_s$ZK)), NULL, rango_b)$valores
+    ld_libre <- as.numeric(determinant(S_s$S00)$modulus) + sum(log(1 - v[1:rango_b]))
+    est <- estimar_restringido(S_s, H_lista, rango_b, inicios = list(beta_dgp), n_aleatorios = 2)
+    c(LR_B = S_s$N * (est$logdet - ld_libre),
+      LR_beta_fija = S_s$N * (logdet_omega(S_s, beta_dgp) - ld_libre))   # para la Figura 4.1
+  }))
+}
+
+set.seed(2017)
+boot_b <- bootstrap_b(ajuste_b_esc, list(H_uip, H_out), n_rep = 1000)   # tarda unos minutos
+
+resultado_b <- tibble(
+  Prueba = "Restricciones UIP y OUT (escalones restringidos)",
+  LR = ajuste_b_esc$LR, gl = ajuste_b_esc$gl,
+  Valor_p_asintotico = 1 - pchisq(ajuste_b_esc$LR, ajuste_b_esc$gl),
+  CV_bootstrap_5pct = quantile(boot_b[, "LR_B"], 0.95),
+  Valor_p_bootstrap = mean(boot_b[, "LR_B"] >= ajuste_b_esc$LR),
+  Repeticiones = nrow(boot_b)
+)
+print(resultado_b, width = Inf)
+
+```
+
+Sección 4. Errores de equilibrio
+```{r}
+
+# ---- Sección 4. Errores de equilibrio (sustituye el cálculo de ect_b de la Figura 4.2) ----
+# Con los escalones dentro de β, el error de OUT incluye el cambio de nivel de
+# 2020. Como la constante es libre, la media de cada relación la absorbe el
+# intercepto del modelo: centrar ahora es correcto (la constante implícita es la
+# media muestral), ya no es un maquillaje.
+ect_b <- ajuste_b_esc$M$ZK %*% ajuste_b_esc$beta[, c("ect_UIP", "ect_OUT")]
+ect_b <- sweep(ect_b, 2, colMeans(ect_b))
+colnames(ect_b) <- c("UIP", "OUT")
+fechas_coint <- datos_var_sub$año[ajuste_b_esc$M$t - 2]       # el ECT usa niveles en t-2
+z_t2 <- as.matrix(datos_var_sub[ajuste_b_esc$M$t - 2, vars_endogenas])
+ecuacion_uip <- z_t2[, "dif_e"] - ect_b[, "UIP"]               # = r - r* - c0
+ecuacion_out <- z_t2[, "y"]     - ect_b[, "OUT"]               # = y* - c0 - δ'S
+serie_tc <- if (tc_en_nivel) datos_var_sub$e[ajuste_b_esc$M$t - 2] else z_t2[, "dif_e"]
+
+# [Rev. 2026-12-01] La Figura 4.2 usa estos objetos y z_t2[, "y"] en lugar de y_mat[, "y"].
+# Estacionariedad de los errores (para reportar junto a la figura)
+print(sapply(c("UIP", "OUT"), function(v) ur.df(ect_b[, v], type = "drift", selectlags = "AIC")@teststat[1]))
+
+```
+
+Sección 5. Impulso-respuesta con el modelo corregido
+```{r}
+
+# ---- Sección 5. Impulso-respuesta con el modelo corregido -------------------
+# Las funciones del Bloque 9 se usan tal cual: ajuste_b_esc tiene $beta (las 8
+# primeras filas son las variables) y $rlm con los mismos nombres de cajorls().
+# Recordar choque_pb <- 0.25*log(1.01) (Sección 0).
+#
+# Nota sobre el tipo de cambio: e aparece dos veces en el sistema (en dif_e y
+# dentro de ti = p_usa + e) sin una identidad que las ligue, así que la
+# respuesta de e como acumulada de dif_e y la respuesta de ti no tienen por qué
+# coincidir. Se reporta e = acumulada de dif_e (la que corresponde a la UIP) y
+# conviene graficar también la respuesta de dif_e, para mostrar si la
+# depreciación se apaga o se queda en un valor permanente.
+rango_vecm <- rango_b   # var_desde_coef() verifica que haya rango_vecm términos ect
+irf_b_esc <- irf_escenario(ajuste_b_esc, "B: UIP y OUT (escalones en β)")
+
+```
+
+Sección 6. Estabilidad recursiva de β (sustituye la Figura 4.1)
+```{r}
+
+# ---- Sección 6. Estabilidad recursiva de β (sustituye la Figura 4.1) --------
+# Prueba de β conocido (Hansen y Johansen, 1999) en submuestras crecientes.
+# En la muestra completa coincide con el LR del escenario B. Se omiten las
+# submuestras que terminan en 2020T2-2020T4: ahí S2002 tiene 1-3 observaciones
+# y es colineal con sus impulsos (era la causa del hueco en la gráfica). Antes
+# de 2020 el escalón S2002 no existe y su fila de β se omite.
+estabilidad_recursiva_esc <- function(ajuste, t_ini = 60, cv = quantile(boot_b[, "LR_beta_fija"], 0.95)) {
+  T_ <- nrow(datos_var_sub)
+  periodos <- datos_var_sub$Periodo
+  purrr::map_dfr(t_ini:T_, function(t) {
+    if (periodos[t] %in% c("2020/02", "2020/03", "2020/04")) return(NULL)
+    d <- datos_var_sub[1:t, ]
+    esc <- escalones_b[sapply(escalones_b, function(s) var(d[[s]]) > 0)]
+    M <- matrices_vecm(d, vars_endogenas, esc, exogenas_b, impulsos_b)
+    S <- momentos(M)
+    v <- rrr_condicional(S, diag(ncol(M$ZK)), NULL, rango_b)$valores
+    ld_libre <- as.numeric(determinant(S$S00)$modulus) + sum(log(1 - v[1:rango_b]))
+    beta_t <- ajuste$beta[colnames(M$ZK), , drop = FALSE]
+    LR <- S$N * (logdet_omega(S, beta_t) - ld_libre)
+    tibble(Periodo = periodos[t], fecha = datos_var_sub$año[t], LR = LR, LR_escalado = LR / cv)
+  })
+}
+
+rec_b <- estabilidad_recursiva_esc(ajuste_b_esc)
+# En figura_4.1 usar aes(fecha, LR_escalado) en lugar de aes(obs, LR_escalado).
+
+
+```
+
+Impulso-respuesta de los tres escenarios (A, B con escalones restringidos y C)
+```{r}
+
+# [Rev. 2026-12-01] El escenario B usa el modelo con escalones restringidos (ajuste_b_esc, Sección 5).
+irf_todas <- dplyr::bind_rows(irf_escenario(ajuste_a, "A: β libre"),
+                               irf_b_esc,
+                               irf_escenario(ajuste_c, "C: CCH")) %>%
+  dplyr::mutate(variable = factor(variable, levels = names(etiquetas_irf)))
+
+```
 
 
 #Bloque 8: Tablas
 
-Configuración de las tablas 
+Configuración de las tablas (formato académico)
 ```{r}
-
-library(dplyr)
-library(tibble)
-library(gt)
 
 # ---- Carpeta del .Rmd y navegador para gtsave() ----
 if (!exists("carpeta_rmd")) {
@@ -1756,7 +2131,7 @@ if (!exists("carpeta_rmd")) {
 }
 Sys.setenv(CHROMOTE_CHROME = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe")
 
-# ---- Formato académico (el mismo de las tablas 4.1 a 4.3) ----
+# ---- Formato académico ----
 formato_academico <- function(tabla, tam = 18, tam_nota = 15) {
   tabla %>%
     tab_options(
@@ -1767,7 +2142,7 @@ formato_academico <- function(tabla, tam = 18, tam_nota = 15) {
       table.border.top.style             = "hidden",
       table.border.bottom.style          = "hidden",
       heading.align                      = "center",
-      heading.title.font.size            = px(22), 
+      heading.title.font.size            = px(22),
       heading.subtitle.font.size         = px(21),
       heading.background.color           = "white",
       heading.border.bottom.style        = "none",
@@ -1787,7 +2162,7 @@ formato_academico <- function(tabla, tam = 18, tam_nota = 15) {
       source_notes.font.size             = px(17),
       source_notes.border.bottom.style   = "none",
       source_notes.background.color      = "white",
-      data_row.padding                   = px(5)
+      data_row.padding                   = px(5), 
     )
 }
 
@@ -1816,7 +2191,7 @@ tabla_3.1 <- variables_modelo %>%
   gt() %>%
   tab_header(
     title    = md("**Tabla 3.1**"),
-    subtitle = md("Resumen de las variables del modelo")
+    subtitle = md("*Resumen de las variables del modelo*")
   ) %>%
   fmt_markdown(columns = Simbolo) %>%
   fmt_markdown(columns = Variable) %>%
@@ -1866,12 +2241,12 @@ resultados_adf <- datos_adf %>%
     )
   }, .id = "Serie")
 
-# ---- Tabla con formato académico ----
+
 tabla_4.1 <- resultados_adf %>%
   gt() %>%
   tab_header(
     title    = md("**Tabla 4.1**"),
-    subtitle = md("Prueba Dickey-Fuller aumentada sin constante ni tendencia")
+    subtitle = md("*Prueba Dickey-Fuller aumentada sin constante ni tendencia*")
   ) %>%
   cols_label(
     Serie             = "Serie",
@@ -1915,12 +2290,11 @@ resultados_adf <- datos_adf %>%
     )
   }, .id = "Serie")
 
-# ---- Tabla con formato académico ----
 tabla_4.2 <- resultados_adf %>%
   gt() %>%
   tab_header(
     title    = md("**Tabla 4.2**"),
-    subtitle = md("Prueba Dickey-Fuller aumentada con constante")
+    subtitle = md("*Prueba Dickey-Fuller aumentada con constante*")
   ) %>%
   cols_label(
     Serie             = "Serie",
@@ -1964,12 +2338,11 @@ resultados_adf <- datos_adf %>%
     )
   }, .id = "Serie")
 
-# ---- Tabla con formato académico ----
 tabla_4.3 <- resultados_adf %>%
   gt() %>%
   tab_header(
     title    = md("**Tabla 4.3**"),
-    subtitle = md("Prueba Dickey-Fuller aumentada con constante y tendencia")
+    subtitle = md("*Prueba Dickey-Fuller aumentada con constante y tendencia.*")
   ) %>%
   cols_label(
     Serie             = "Serie",
@@ -2015,12 +2388,11 @@ resultados_ers <- datos_adf %>%
     )
   }, .id = "Serie")
 
-# ---- Tabla con formato académico ----
 tabla_4.4 <- resultados_ers %>%
   gt() %>%
   tab_header(
     title    = md("**Tabla 4.4**"),
-    subtitle = md("Prueba Elliott-Rothenberg-Stock (DF-GLS) con constante")
+    subtitle = md("*Prueba Elliott-Rothenberg-Stock (DF-GLS) con constante.*")
   ) %>%
   cols_label(
     Serie             = "Serie",
@@ -2063,12 +2435,11 @@ resultados_ers <- datos_adf %>%
     )
   }, .id = "Serie")
 
-# ---- Tabla con formato académico ----
 tabla_4.5 <- resultados_ers %>%
   gt() %>%
   tab_header(
     title    = md("**Tabla 4.5**"),
-    subtitle = md("Prueba Elliott-Rothenberg-Stock (DF-GLS) con constante y tendencia")
+    subtitle = md("*Prueba Elliott-Rothenberg-Stock (DF-GLS) con constante y tendencia.*")
   ) %>%
   cols_label(
     Serie             = "Serie",
@@ -2099,7 +2470,7 @@ tabla_4.6 <- resultados_tabla3 %>%
   gt() %>%
  tab_header(
     title    = md("**Tabla 4.6**"),
-    subtitle = md("Resumen de distintas pruebas de raíces unitarias")
+    subtitle = md("*Resumen de distintas pruebas de raíces unitarias.*")
   ) %>%
   cols_label(
     Serie                 = "Serie",
@@ -2169,7 +2540,7 @@ limites <- bind_rows(
 
 tabla_4.7 <- limites %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.7**"), subtitle = md("Pruebas de límites para una relación de nivel")) %>%
+  tab_header(title = md("**Tabla 4.7**"), subtitle = md("*Pruebas de límites para una relación de nivel.*")) %>%
   tab_spanner(label = "F, caso 2 (constante restringida)", columns = c(F2, p_F2, Nivel_F2)) %>%
   tab_spanner(label = "F, caso 3 (constante libre)",       columns = c(F3, p_F3, Nivel_F3)) %>%
   tab_spanner(label = "t, caso 3",                         columns = c(t3, p_t3, Nivel_t3)) %>%
@@ -2216,7 +2587,7 @@ tabla_4.8 <- sel_ardl %>%
   gt() %>%
    tab_header(
     title    = md("**Tabla 4.8**"),
-    subtitle = md("Selección del número de rezagos de los ARDL (BIC)")
+    subtitle = md("*Selección del número de rezagos de los ARDL (BIC).*")
   ) %>%
   fmt_markdown(columns = Especificacion) %>%
   cols_label(Relacion = "Relación", Especificacion = "Especificación",
@@ -2238,7 +2609,7 @@ Tabla 4.9. Elasticidad
 tabla_4.9 <- pruebas_elasticidad %>%
   mutate(Valor_p = Valor_p) %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.9**"), subtitle = md("Pruebas de elasticidad unitaria")) %>%
+  tab_header(title = md("**Tabla 4.9**"), subtitle = md("*Pruebas de elasticidad unitaria.*")) %>%
   cols_label(Relacion = "Relación", Termino = "Término", Estimacion = "Estimación",
              Error_estandar = "Error estándar", Valor_H0 = "Valor bajo H0",
              z = "z", Valor_p = "Valor-p", Se_rechaza_5pct = "Rechaza H0") %>%
@@ -2259,7 +2630,7 @@ Tabla 4.10. Estacionariedad de la brecha del producto
 
 tabla_4.10 <- diagnostico_brecha %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.10**"), subtitle = md("Pruebas de raíz unitaria de la brecha de producto <i>y</i> − <i>y_usa</i>")) %>%
+  tab_header(title = md("**Tabla 4.10**"), subtitle = md("*Pruebas de raíz unitaria de la brecha de producto <i>y</i> − <i>y_usa</i>.*")) %>%
   cols_label(Serie = "Serie", Rezagos_MAIC = "Rezagos (MAIC)", ADF = "ADF",
              CV_ADF_5pct = "VC 5% ADF", DF_GLS = "DF-GLS", CV_GLS_5pct = "VC 5% DF-GLS",
              Estacionaria_ADF_5pct = "Estac. ADF", Estacionaria_GLS_5pct = "Estac. DF-GLS") %>%
@@ -2297,7 +2668,7 @@ out_comparacion <- bind_rows(
 
 tabla_4.11 <- out_comparacion %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.11**"), subtitle = md("Relación de largo plazo del producto (OUT): muestra completa y previa a la pandemia")) %>%
+  tab_header(title = md("**Tabla 4.11**"), subtitle = md("*Relación de largo plazo del producto (OUT): muestra completa y previa a la pandemia.*")) %>%
   tab_spanner(label = "Elasticidad de y_usa", columns = c(Elasticidad, EE, Valor_p_unidad)) %>%
   tab_spanner(label = "Pruebas de límites", columns = c(F_caso2, p_F, t_caso3, p_t)) %>%
   cols_label(Muestra = "Muestra", Elasticidad = "Estimación", EE = "Error estándar",
@@ -2329,7 +2700,7 @@ tabla_bp_datos <- tibble(
 
 tabla_4.12 <- tabla_bp_datos %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.12**"), subtitle = md("Cambios de nivel en las relaciones estáticas (Bai y Perron, 2003)")) %>%
+  tab_header(title = md("**Tabla 4.12**"), subtitle = md("*Cambios de nivel en las relaciones estáticas (Bai y Perron, 2003).*")) %>%
   fmt_markdown(columns = Relacion) %>%
   cols_label(Relacion = "Relación", N_quiebres = "Núm. de quiebres",
              Fechas = "Primer periodo de cada régimen", Escalones = "Escalón asociado") %>%
@@ -2346,11 +2717,11 @@ Tablas 4.13 y 4.14 comparación de especificaciones OUT y MD
 
 ```{r}
 
-# ---- Tabla 4.10: ajuste y pruebas de límites ----
+# ---- Tabla 4.13: ajuste y pruebas de límites ----
 tabla_4.13 <- comparacion_ardl %>%
   dplyr::select(Relacion:Valor_p_t) %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.13**"), subtitle = md("Especificaciones alternativas de OUT y MD: selección y pruebas de límites")) %>%
+  tab_header(title = md("**Tabla 4.13**"), subtitle = md("*Especificaciones alternativas de OUT y MD: selección y pruebas de límites.*")) %>%
   tab_spanner(label = "F restringida", columns = c(Caso_F_restringido, F_restringido, Valor_p_F_restringido)) %>%
   tab_spanner(label = "F libre",       columns = c(F_libre, Valor_p_F_libre)) %>%
   tab_spanner(label = "t libre",       columns = c(t_libre, Valor_p_t)) %>%
@@ -2374,7 +2745,7 @@ tabla_4.13
 tabla_4.14 <- comparacion_ardl %>%
   dplyr::select(Relacion, Dummies, Tendencia, Largo_plazo, Valor_p_elasticidad, Valor_p_dummies) %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.14**"), subtitle = md("Especificaciones alternativas de OUT y MD: coeficientes de largo plazo y significancia de las dummies")) %>%
+  tab_header(title = md("**Tabla 4.14**"), subtitle = md("*Especificaciones alternativas de OUT y MD: coeficientes de largo plazo y significancia de las dummies.*")) %>%
   cols_label(Relacion = "Relación", Dummies = "Dummies fijas", Tendencia = "Tendencia",
              Largo_plazo = "Coeficientes de largo plazo",
              Valor_p_elasticidad = "Valor-p (elasticidad = 1)",
@@ -2406,7 +2777,7 @@ criterios$Optimo <- apply(as.matrix(criterios[, paste0("p", 1:4)]), 1, which.min
 
 tabla_4.15 <- criterios %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.15**"), subtitle = md("Selección del número de rezagos del VAR subyacente")) %>%
+  tab_header(title = md("**Tabla 4.15**"), subtitle = md("*Selección del número de rezagos del VAR subyacente.*")) %>%
   cols_label(Criterio = "Criterio", p1 = "p = 1", p2 = "p = 2", p3 = "p = 3",
              p4 = "p = 4", Optimo = "Rezago óptimo") %>%
   fmt_number(columns = starts_with("p"), rows = Criterio != "FPE", decimals = 3) %>%
@@ -2448,7 +2819,7 @@ traza_completa <- inner_join(tz_const, tz_trend, by = "Hipotesis") %>%
 
 tabla_4.16 <- traza_completa %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.16**"), subtitle = md("Prueba de la traza de Johansen: sistema completo")) %>%
+  tab_header(title = md("**Tabla 4.16**"), subtitle = md("*Prueba de la traza de Johansen: sistema completo.*")) %>%
   tab_spanner(label = "Con constante", columns = c(Traza_c, CV_c, Rech_c)) %>%
   tab_spanner(label = "Con tendencia",            columns = c(Traza_t, CV_t, Rech_t)) %>%
   cols_label(Hipotesis = "H0", Traza_c = "Traza", CV_c = "VC 5%", Rech_c = "Rechaza H0",
@@ -2480,7 +2851,7 @@ exogeneidad <- tibble(
 
 tabla_4.17 <- exogeneidad %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.17**"), subtitle = md("Prueba de exogeneidad débil de <i>y_usa</i> y <i>r_usa</i> (valor crítico asintótico)")) %>%
+  tab_header(title = md("**Tabla 4.17**"), subtitle = md("*Prueba de exogeneidad débil de <i>y_usa</i> y <i>r_usa</i> (valor crítico asintótico).*")) %>%
   fmt_markdown(columns = H0) %>%
   cols_label(H0 = "Hipótesis nula", LR = "LR", gl = "g.l.", p = "Valor-p", Rechaza = "Rechaza al H0") %>%
   fmt_number(columns = LR, decimals = 2) %>%
@@ -2506,7 +2877,7 @@ traza_parcial_tabla <- tabla5 %>%
 
 tabla_4.18 <- traza_parcial_tabla %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.18**"), subtitle = md("Prueba de la traza del sistema parcial con valores críticos simulados")) %>%
+  tab_header(title = md("**Tabla 4.18**"), subtitle = md("*Prueba de la traza del sistema parcial con valores críticos simulados.*")) %>%
   cols_label(Hipotesis = "H0", Autovalor = "Autovalor", Traza = "Traza",
              CV_95 = "VC 5% (simulado)", Valor_p = "Valor-p (simulado)", Rechaza = "Rechaza H0") %>%
   fmt_number(columns = c(Autovalor), decimals = 3) %>%
@@ -2532,7 +2903,7 @@ sens_ancha <- sensibilidad_rango %>%
 
 tabla_4.19 <- sens_ancha %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.19**"), subtitle = md("Sensibilidad del rango de cointegración y de los rezagos del VAR al juego de dummies")) %>%
+  tab_header(title = md("**Tabla 4.19**"), subtitle = md("*Sensibilidad del rango de cointegración y de los rezagos del VAR al juego de dummies.*")) %>%
   tab_spanner(label = "Valor-p de la traza (simulado)", columns = starts_with("r") & !any_of("Rango_5pct")) %>%
   tab_spanner(label = "Rezagos del VAR", columns = c(VAR_AIC, VAR_HQ, VAR_FPE)) %>%
   cols_label(Configuracion = "Configuración de dummies",
@@ -2553,9 +2924,6 @@ tabla_4.19
 Tabla 4.20
 ```{r}
 
-library(dplyr)
-library(tibble)
-library(gt)
 
 restricciones_lp <- tribble(
   ~Relacion,                                      ~Restriccion,
@@ -2568,7 +2936,7 @@ restricciones_lp <- tribble(
 
 tabla_4.20 <- restricciones_lp %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.20**"), subtitle = md("Restricciones de largo plazo y de exogeneidad débil")) %>%
+  tab_header(title = md("**Tabla 4.20**"), subtitle = md("*Restricciones de largo plazo y de exogeneidad débil.*")) %>%
   fmt_markdown(columns = Restriccion) %>%
   cols_label(Relacion = "Relación", Restriccion = "Restricción") %>%
   cols_align(align = "left", columns = c(Relacion, Restriccion)) %>%
@@ -2580,7 +2948,7 @@ tabla_4.20
 
 ```
 
-Tabla 21
+Tabla 4.21
 ```{r}
 
 tabla_lr_datos <- resultados_lr %>%
@@ -2596,7 +2964,7 @@ tabla_lr_datos <- resultados_lr %>%
 
 tabla_4.21 <- tabla_lr_datos %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.21**"), subtitle = md("Pruebas de razón de verosimilitud: valores críticos asintóticos y bootstrap")) %>%
+  tab_header(title = md("**Tabla 4.21**"), subtitle = md("*Pruebas de razón de verosimilitud: valores críticos asintóticos y bootstrap.*")) %>%
   fmt_markdown(columns = Prueba) %>%
   tab_spanner(label = "Asintótico",
               columns = c(Grados_libertad, Valor_p_asintotico, Rechaza_asint)) %>%
@@ -2637,7 +3005,7 @@ nombres_norm <- c("p", "Δe", "m", "y")   # variable de normalización de cada v
 
 tabla_4.22 <- tabla_vect_datos %>%
   gt() %>%
-  tab_header(title = md("**Tabla 4.22**"), subtitle = md("Vectores de cointegración estimados sin restricciones")) %>%
+  tab_header(title = md("**Tabla 4.22**"), subtitle = md("*Vectores de cointegración estimados sin restricciones.*")) %>%
   cols_label(Variable = "Variable",
              beta1 = paste0("Vector 1 (norm. ", nombres_norm[1], ")"),
              beta2 = paste0("Vector 2 (norm. ", nombres_norm[2], ")"),
@@ -2652,6 +3020,8 @@ tabla_4.22 <- tabla_vect_datos %>%
 tabla_4.22
 
 ```
+
+
 Tablas bloque 6
 ```{r}
 
@@ -2659,8 +3029,8 @@ fp <- function(p) ifelse(is.na(p), "", ifelse(p < 0.001, "<0.001", sprintf("%.3f
 estrellas <- function(p) ifelse(p < .01, "***", ifelse(p < .05, "**", ifelse(p < .10, "*", "")))
 num <- function(x, d = 1) ifelse(is.na(x), "", sprintf(paste0("%.", d, "f"), x))
 
-# ---- Tabla 4.20: comparación de escenarios ----
-t20 <- comparacion_escenarios |>
+# ---- Tabla 4.23: comparación de escenarios ----
+t20 <- comparacion_escenarios %>%
   dplyr::transmute(
     Escenario, Restricciones,
     LR = num(LR), `g.l.` = num(Grados_libertad, 0),
@@ -2668,125 +3038,316 @@ t20 <- comparacion_escenarios |>
     `VC bootstrap 5%` = num(CV_bootstrap_5pct),
     `Valor-p bootstrap` = fp(Valor_p_bootstrap),
     `Rep. válidas` = num(Repeticiones_validas, 0),
-    Veredicto)
+    Veredicto
+  )
 
-tabla_4.23 <- gt::gt(t20) |>
-  gt::tab_header(title = "Tabla 4.23",
-                 subtitle = "Pruebas LR de las restricciones de largo plazo, por escenario") |>
-  gt::tab_source_note("Nota: LR contra el modelo sin restricciones (r = 4). Los valores críticos y valores-p bootstrap provienen de 1,000 simulaciones paramétricas bajo el modelo restringido. Fuente: estimaciones propias.") |>
+tabla_4.23 <- t20 %>%
+  gt() %>%
+  tab_header(
+    title = md("**Tabla 4.23**"),
+    subtitle = md("*Pruebas LR de las restricciones de largo plazo, por escenario*")
+  ) %>%
+  cols_align(align = "left", columns = c(Escenario, Restricciones, Veredicto)) %>%
+  cols_align(align = "center", columns = -c(Escenario, Restricciones, Veredicto)) %>%
+  tab_source_note(
+    md("Nota: LR contra el modelo sin restricciones (r = 4). Los valores críticos y valores-p bootstrap provienen de 1,000 simulaciones paramétricas bajo el modelo restringido. Fuente: estimaciones propias.")
+  ) %>%
   formato_academico()
 
 tabla_4.23
 
-# ---- Tabla 4.21: beta de B en base económica ----
-b_eco <- ajuste_b_eco$beta
-rownames(b_eco) <- c(vars_endogenas, "Constante")
+# ---- Tabla 4.24: beta de B en base económica ----
+# [Rev. 2026-12-01] Escenario B con escalones restringidos: las filas son las 8 variables y los
+# escalones D091, D121, D151 y S2002 (la constante es libre y no está en β)
+b_eco <- ajuste_b_esc$beta
 colnames(b_eco) <- c("ECT UIP", "ECT OUT", "ECT libre 1", "ECT libre 2")
-t21 <- as.data.frame(b_eco) |> tibble::rownames_to_column("Variable") |>
+
+t21 <- as.data.frame(b_eco) %>%
+  tibble::rownames_to_column("Variable") %>%
   dplyr::mutate(dplyr::across(-Variable, ~ ifelse(abs(.x) < 1e-3, "–", sprintf("%.3f", .x))))
 
-tabla_4.24 <- gt::gt(t21) |>
-  gt::tab_header(title = "Tabla 4.24",
-                 subtitle = "Vectores de cointegración del escenario B, en base económica") |>
-  gt::tab_source_note("Nota: las dos primeras columnas son UIP y OUT impuestas (la constante se estima); las dos últimas son vectores libres sin interpretación económica. Fuente: estimaciones propias.") |>
+tabla_4.24 <- t21 %>%
+  gt() %>%
+  tab_header(
+    title = md("**Tabla 4.24**"),
+    subtitle = md("*Vectores de cointegración del escenario B*")
+  ) %>%
+  cols_align(align = "left", columns = Variable) %>%
+  cols_align(align = "center", columns = -Variable) %>%
+  tab_source_note(
+    md("Fuente: estimaciones propias.")
+  ) %>%
   formato_academico()
 
 tabla_4.24
 
-# ---- Tabla 4.22: alfas de B ----
+# ---- Tabla 4.25: alfas de B ----
 alfa_tabla <- function(rlm) {
   s <- summary(rlm)
   purrr::map_dfr(names(s), function(nm) {
-    co <- s[[nm]]$coefficients; f <- grep("^ect_", rownames(co))
-    tibble::tibble(Ecuación = gsub("^Response |\\.d$", "", nm),
-                   Termino = sub("^ect_", "ECT ", rownames(co)[f]),
-                   celda = sprintf("%.3f%s (%s)", co[f, 1], estrellas(co[f, 4]), fp(co[f, 4])))
-  }) |>
+    co <- s[[nm]]$coefficients
+    f <- grep("^ect_", rownames(co))
+    tibble::tibble(
+      Ecuación = gsub("^Response |\\.d$", "", nm),
+      Termino = sub("^ect_", "ECT ", rownames(co)[f]),
+      celda = sprintf("%.3f%s (%s)", co[f, 1], estrellas(co[f, 4]), fp(co[f, 4]))
+    )
+  }) %>%
     tidyr::pivot_wider(names_from = Termino, values_from = celda)
 }
-t22 <- alfa_tabla(ajuste_b_eco$rlm)
 
-tabla_4.25 <- gt::gt(t22) |>
-  gt::tab_header(title = "Tabla 4.25",
-                 subtitle = "Velocidades de ajuste (α) del escenario B") |>
-  gt::tab_source_note("Nota: coeficiente (valor-p). ***, **, * significancia al 1, 5 y 10%. Fuente: estimaciones propias.") |>
+t22 <- alfa_tabla(ajuste_b_esc$rlm)   # [Rev. 2026-12-01] antes ajuste_b_eco
+
+tabla_4.25 <- t22 %>%
+  gt() %>%
+  tab_header(
+    title = md("**Tabla 4.25**"),
+    subtitle = md("*Velocidades de ajuste (α) del escenario B*")
+  ) %>%
+  cols_align(align = "left", columns = Ecuación) %>%
+  cols_align(align = "center", columns = -Ecuación) %>%
+  tab_source_note(
+    md("Nota: coeficiente (valor-p). ***, **, * significancia al 1, 5 y 10%. Fuente: estimaciones propias.")
+  ) %>%
   formato_academico()
 
 tabla_4.25
 
-# ---- Tabla 4.24: IRF en horizontes seleccionados ----
+# ---- Tabla 4.26: IRF en horizontes seleccionados ----
 horizontes <- c(0, 1, 4, 8, 20, 40)
-t24 <- irf_todas |>
-  dplyr::filter(h %in% horizontes, variable %in% c("e", "p", "r", "y")) |>
-  dplyr::mutate(variable = factor(variable, c("e", "p", "r", "y")),
-                celda = sprintf("%.4f [%.4f, %.4f]", irf, lo, hi)) |>
-  dplyr::select(variable, escenario, h, celda) |>
-  tidyr::pivot_wider(names_from = h, values_from = celda, names_prefix = "h = ") |>
+
+t24 <- irf_todas %>%
+  dplyr::filter(h %in% horizontes, variable %in% c("e", "p", "r", "y")) %>%
+  dplyr::mutate(
+    variable = factor(variable, c("e", "p", "r", "y")),
+    celda = sprintf("%.4f [%.4f, %.4f]", irf, lo, hi)
+  ) %>%
+  dplyr::select(variable, escenario, h, celda) %>%
+  tidyr::pivot_wider(names_from = h, values_from = celda, names_prefix = "h = ") %>%
   dplyr::arrange(variable)
 
-tabla_4.26 <- gt::gt(t24, groupname_col = "variable") |>
-  gt::tab_header(title = "Tabla 4.26",
-                 subtitle = "Respuesta a un choque de política monetaria, por escenario") |>
-  gt::tab_source_note("Nota: respuesta puntual [banda 16%-84%]; h en trimestres. Orden de Cholesky de CCH (2017, ec. 5.1). e es el nivel del tipo de cambio. Fuente: estimaciones propias.") |>
+tabla_4.26 <- t24 %>%
+  gt(groupname_col = "variable") %>%
+  tab_header(
+    title = md("**Tabla 4.26**"),
+    subtitle = md("*Respuesta a un choque de política monetaria, por escenario*")
+  ) %>%
+  cols_align(align = "left", columns = escenario) %>%
+  cols_align(align = "center", columns = -escenario) %>%
+  tab_source_note(
+    md("Nota: banda de confianza de 16%-84%; h en trimestres. Fuente: estimaciones propias.")
+  ) %>%
   formato_academico()
 
 tabla_4.26
 
-# ---- Tabla 4.A1 (apéndice): conteo de alfas significativos ----
-tA1 <- alfas |>
-  dplyr::group_by(Escenario, Termino) |>
-  dplyr::summarise(n = sum(Valor_p < 0.05), .groups = "drop") |>
+# ---- Tabla A1 (apéndice): conteo de alfas significativos ----
+tA1 <- alfas %>%
+  dplyr::group_by(Escenario, Termino) %>%
+  dplyr::summarise(n = sum(Valor_p < 0.05), .groups = "drop") %>%
   tidyr::pivot_wider(names_from = Termino, values_from = n)
-tabla_A1 <- gt::gt(tA1) |>
-  gt::tab_header(title = "Tabla A1",
-                 subtitle = "Ecuaciones con corrección de error significativa al 5%, por escenario") |>
+
+tabla_A1 <- tA1 %>%
+  gt() %>%
+  tab_header(
+    title = md("**Tabla A1**"),
+    subtitle = md("*Ecuaciones con corrección de error significativa al 5%, por escenario*")
+  ) %>%
+  cols_align(align = "left", columns = Escenario) %>%
+  cols_align(align = "center", columns = -Escenario) %>%
   formato_academico()
 
-tA1
-
+tabla_A1
 ```
-Tabla 4.26: ecuaciones de corrección de error con diagnósticos (Tabla 6 de CCH)
+
+Tabla 4.27: ecuaciones de corrección de error con diagnósticos (Tabla 6 de CCH)
 ```{r}
 
-jb_p <- function(e) { n <- length(e); s <- mean((e-mean(e))^3)/sd(e)^3; ku <- mean((e-mean(e))^4)/sd(e)^4
-                      pchisq(n/6*(s^2 + (ku-3)^2/4), 2, lower.tail = FALSE) }
-arch_p <- function(e, q = 2) { d <- embed(e^2, q + 1); r2 <- summary(lm(d[, 1] ~ d[, -1]))$r.squared
-                               pchisq(nrow(d)*r2, q, lower.tail = FALSE) }
+jb_p <- function(e) {
+  n <- length(e)
+  s <- mean((e - mean(e))^3) / sd(e)^3
+  ku <- mean((e - mean(e))^4) / sd(e)^4
+  pchisq(n / 6 * (s^2 + (ku - 3)^2 / 4), 2, lower.tail = FALSE)
+}
+
+arch_p <- function(e, q = 2) {
+  d <- embed(e^2, q + 1)
+  r2 <- summary(lm(d[, 1] ~ d[, -1]))$r.squared
+  pchisq(nrow(d) * r2, q, lower.tail = FALSE)
+}
 
 tabla_ecm <- function(rlm) {
-  res <- residuals(rlm); X <- model.matrix(rlm); cf <- summary(rlm)
+  res <- residuals(rlm)
+  X <- model.matrix(rlm)
+  cf <- summary(rlm)
+
   celdas <- lapply(colnames(res), function(eq) {
     s <- cf[[paste("Response", eq)]]$coefficients
     f <- grep("^ect_", rownames(s))
-    est <- sprintf("%.3f%s\n(%.3f)", s[f, 1], ifelse(s[f, 4] < .01, "***", ifelse(s[f, 4] < .05, "**", ifelse(s[f, 4] < .10, "*", ""))), s[f, 2])
+    est <- sprintf(
+      "%.3f%s<br>(%.3f)",
+      s[f, 1],
+      ifelse(s[f, 4] < .01, "***", ifelse(s[f, 4] < .05, "**", ifelse(s[f, 4] < .10, "*", ""))),
+      s[f, 2]
+    )
     m <- lm(y ~ 0 + X, data = data.frame(y = fitted(rlm)[, eq] + res[, eq]))
-    c(est, sprintf("%.3f", summary(m)$r.squared),
+    c(
+      est,
+      sprintf("%.3f", summary(m)$r.squared),
       sprintf("%.3f", lmtest::bgtest(m, order = 4)$p.value),
-      sprintf("%.3f", jb_p(res[, eq])), sprintf("%.3f", arch_p(res[, eq])),
-      sprintf("%.3f", lmtest::resettest(m, power = 2:3, type = "fitted")$p.value))
+      sprintf("%.3f", jb_p(res[, eq])),
+      sprintf("%.3f", arch_p(res[, eq])),
+      sprintf("%.3f", lmtest::resettest(m, power = 2:3, type = "fitted")$p.value)
+    )
   })
+
   out <- as.data.frame(do.call(cbind, celdas), stringsAsFactors = FALSE)
   names(out) <- colnames(res)
-  cbind(Concepto = c("ECT UIP", "ECT OUT", "ECT libre 1", "ECT libre 2",
-                     "R²", "Correlación serial (BG, 4 rez.) valor-p", "Normalidad (JB) valor-p",
-                     "ARCH(2) valor-p", "RESET valor-p"), out)
+
+  cbind(
+    Concepto = c(
+      "ECT UIP", "ECT OUT", "ECT libre 1", "ECT libre 2",
+      "R²", "Correlación serial (BG, 4 rez.) valor-p", "Normalidad (JB) valor-p",
+      "ARCH(2) valor-p", "RESET valor-p"
+    ),
+    out
+  )
 }
 
-t_ecm <- tabla_ecm(ajuste_b_eco$rlm)
+t_ecm <- tabla_ecm(ajuste_b_esc$rlm)   # [Rev. 2026-12-01] antes ajuste_b_eco
 
-tabla_4.26 <- gt::gt(t_ecm) |>
-  gt::tab_header(title = "Tabla 4.26", subtitle = "Ecuaciones de corrección de error en forma reducida, escenario B") |>
-  gt::tab_source_note("Nota: coeficiente de ajuste α (error estándar). ***, **, * significancia al 1, 5 y 10%. Normalidad con Jarque-Bera (CCH usan Doornik-Hansen).") |>
+tabla_4.27 <- t_ecm %>%
+  gt() %>%
+  tab_header(
+    title = md("**Tabla 4.27**"),
+    subtitle = md("*Ecuaciones de corrección de error en forma reducida, escenario B*")
+  ) %>%
+  fmt_markdown(columns = everything()) %>%
+  cols_align(align = "left", columns = Concepto) %>%
+  cols_align(align = "center", columns = -Concepto) %>%
+  tab_source_note(
+    md("Nota: coeficiente de ajuste α (error estándar). ***, **, * significancia al 1, 5 y 10%. Normalidad con Jarque-Bera (CCH usan Doornik-Hansen).")
+  ) %>%
   formato_academico()
 
-tabla_4.26
+tabla_4.27
+
+```
+Exportar tablas a png
+```{r exportar-tablas-png, message=TRUE, warning=FALSE}
+
+# Exporta a PNG todos los objetos gt cuyo nombre empiece con "tabla_"
+# (tabla_3.1, tabla_4.1 ... tabla_4.27, tabla_A1). Va al final del Bloque 8,
+# cuando ya existen todas las tablas.
+#
+# Ruta 1 (mejor calidad): gt::gtsave() con un navegador sin ventana
+#   (Chrome, Edge o "chrome-headless-shell", que chromote descarga solo).
+# Ruta 2 (respaldo, sin navegador): gt::as_gtable() + ggsave(). Puede perder
+#   cursivas/subíndices escritos en HTML, pero nunca depende de un navegador.
+
+carpeta_png <- file.path(if (exists("carpeta_rmd")) carpeta_rmd else getwd(), "tablas_png")
+dir.create(carpeta_png, showWarnings = FALSE, recursive = TRUE)
+
+navegador_ok <- FALSE
+if (requireNamespace("webshot2", quietly = TRUE) &&
+    requireNamespace("chromote", quietly = TRUE)) {
+
+  probar_navegador <- function(ruta) {
+    if (is.null(ruta) || is.na(ruta) || !nzchar(ruta) || !file.exists(ruta)) return(FALSE)
+    ok <- tryCatch({
+      Sys.setenv(CHROMOTE_CHROME = ruta)
+      cm <- chromote::Chromote$new(browser = chromote::Chrome$new(path = ruta))
+      chromote::set_default_chromote_object(cm)
+      s <- chromote::ChromoteSession$new()
+      s$close()
+      TRUE
+    }, error = function(e) {
+      message("  No funcionó: ", ruta, "\n  (", conditionMessage(e), ")")
+      FALSE
+    })
+    if (ok) message("Navegador para gtsave(): ", ruta)
+    ok
+  }
+
+  candidatos <- unique(c(
+    Sys.getenv("CHROMOTE_CHROME"),
+    "C:/Program Files/Google/Chrome/Application/chrome.exe",
+    "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+    file.path(Sys.getenv("LOCALAPPDATA"), "Google/Chrome/Application/chrome.exe"),
+    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+    "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    tryCatch(chromote::find_chrome(), error = function(e) NA)
+  ))
+
+  for (ruta in candidatos) {
+    if (probar_navegador(ruta)) { navegador_ok <- TRUE; break }
+  }
+
+  # Si ni Chrome ni Edge sirven, descargar chrome-headless-shell (chromote >= 0.5)
+  if (!navegador_ok && "chrome_versions_add" %in% getNamespaceExports("chromote")) {
+    message("Descargando chrome-headless-shell (solo la primera vez)...")
+    ruta_shell <- tryCatch({
+      chromote::chrome_versions_add("latest-stable", "chrome-headless-shell")
+      chromote::chrome_versions_path("latest-stable", "chrome-headless-shell")
+    }, error = function(e) { message("  ", conditionMessage(e)); NA })
+    navegador_ok <- probar_navegador(ruta_shell)
+  }
+} else {
+  message("Faltan webshot2/chromote: se usará la ruta sin navegador.")
+}
+
+# ---- 2. Función que exporta una tabla con la ruta que funcione ----
+exportar_png <- function(tabla, archivo, ancho_in = 9, dpi = 300) {
+  if (navegador_ok) {
+    ok <- tryCatch({
+      gt::gtsave(tabla, filename = archivo, zoom = 3, expand = 20)
+      TRUE
+    }, error = function(e) {
+      message("  gtsave() falló: ", conditionMessage(e)); FALSE
+    })
+    if (ok && file.exists(archivo)) return("gtsave")
+  }
+  # Respaldo sin navegador (requiere gt >= 0.11.0)
+  g <- gt::as_gtable(tabla, plot = FALSE)
+  alto_in <- tryCatch(
+    grid::convertHeight(sum(g$heights), "in", valueOnly = TRUE),
+    error = function(e) NA)
+  if (is.na(alto_in) || alto_in <= 0) alto_in <- 6
+  ggplot2::ggsave(archivo, plot = g, width = ancho_in, height = alto_in + 0.3,
+                  dpi = dpi, bg = "white", limitsize = FALSE)
+  "as_gtable"
+}
+
+# ---- 3. Recorrer todas las tablas ----
+nombres <- ls(pattern = "^tabla_")
+nombres <- nombres[vapply(nombres, function(n) inherits(get(n), "gt_tbl"), logical(1))]
+nombres <- nombres[order(grepl("_A", nombres),
+                         as.numeric(sub("^tabla_A?([0-9]+).*", "\\1", nombres)),
+                         suppressWarnings(as.numeric(sub("^tabla_A?[0-9]+\\.?", "", nombres))))]
+
+resumen <- data.frame(tabla = nombres, archivo = NA_character_, metodo = NA_character_)
+for (i in seq_along(nombres)) {
+  archivo <- file.path(carpeta_png, paste0(sub("^tabla_", "Tabla_", nombres[i]), ".png"))
+  metodo  <- tryCatch(exportar_png(get(nombres[i]), archivo),
+                      error = function(e) paste("ERROR:", conditionMessage(e)))
+  resumen$archivo[i] <- basename(archivo)
+  resumen$metodo[i]  <- metodo
+  message(sprintf("%-12s -> %s", nombres[i], metodo))
+}
+
+message("\nPNG guardados en: ", normalizePath(carpeta_png))
+resumen
 
 ```
 
 
 #Bloque 9: Gráficos
 
-Gráfica 3.1: Tipo de cambio vs ratio de precios
+
+
+figura 3.1: Tipo de cambio vs ratio de precios
 ```{r}
 
 # Factor de reescalamiento: ajusta los rangos de ambas series
@@ -2862,15 +3423,14 @@ ggsave(
 
 ```
 
-Gráfica 3.2: Tipo de cambio real y nominal
+figura 3.2: Tipo de cambio real y nominal
 ```{r}
 
 
-# Factor de reescalamiento: ajusta los rangos de ambas series
 reer <- Ldatos$e + Ldatos$p_usa - Ldatos$p
 
-a <- diff(range(Ldatos$e, na.rm = TRUE)) / diff(range(reer, na.rm = TRUE))  # escala
-b <- min(Ldatos$e, na.rm = TRUE) - a * min(reer, na.rm = TRUE)              # desplazamiento
+a <- diff(range(Ldatos$e, na.rm = TRUE)) / diff(range(reer, na.rm = TRUE))  
+b <- min(Ldatos$e, na.rm = TRUE) - a * min(reer, na.rm = TRUE)             
 
 figura_3.2 <- ggplot(Ldatos, aes(x = año, group = 1)) +
   geom_line(aes(y = e, color = "Tipo de cambio nominal (eje izquierdo)"),
@@ -2900,27 +3460,22 @@ figura_3.2 <- ggplot(Ldatos, aes(x = año, group = 1)) +
   theme(
     text = element_text(family = "serif"),
     
-    # Leyenda dentro del gráfico (esquina superior izquierda)
     legend.position = "bottom",
     legend.justification = c(0.5, 1),
     legend.margin = margin(t = -5, unit = "pt"),
     legend.background = element_rect(fill = "white", color = "white"),
 
-    # Título y subtítulo centrados
     plot.title = element_text(face = "bold", hjust = 0.5),
     plot.subtitle = element_text(face = "italic", hjust = 0.5),
     plot.caption = element_markdown(size = 9, hjust = 0),
 
-    # Fondo blanco
     panel.background = element_rect(fill = "white", color = NA),
     plot.background = element_rect(fill = "white", color = NA),
 
-    # Ejes negros visibles
     axis.line = element_line(color = "black"),
     axis.ticks = element_line(color = "black"),
     axis.text = element_text(color = "black"),
 
-    # Sin cuadrícula (quítalo si quieres conservarla)
     panel.grid = element_blank()
   )
 
@@ -2929,66 +3484,15 @@ figura_3.2
 ggsave(
   filename = "figura_3.2.png", 
   plot = figura_3.2, 
-  width = 6,       # Ancho en pulgadas
-  height = 4.5,      # Alto en pulgadas
-  dpi = 300        # Resolución de alta calidad
+  width = 6,       
+  height = 4.5,     
+  dpi = 300        
 )
 
 ```
 
-Gráfica X: Tasa de depreciación y diferencial de inflación
-```{r}
 
-
-# Serie que se grafica en el eje derecho
-DLdatos$dif_inf <- DLdatos$p - DLdatos$p_usa
-
-# ---- Rangos deseados (ajústalos a tu gusto) ----
-prim_min <- -0.15; prim_max <- 0.3   # eje primario (izquierdo)
-sec_min  <- -0.015; sec_max  <- 0.045   # eje secundario (derecho)
-
-# Transformación lineal: sec -> primario
-a <- (prim_max - prim_min) / (sec_max - sec_min)
-b <- prim_min - a * sec_min
-
-ggplot(DLdatos, aes(x = año, group = 1)) +
-  geom_line(aes(y = e, color = "Tasa de depreciación (eje izq.)"),
-            linewidth = 0.8) +
-  geom_line(aes(y = dif_inf * a + b, color = "Diferencial de inflación (eje der.)"),
-            linewidth = 0.8) +
-  scale_y_continuous(
-    name = "Logaritmos",
-    sec.axis = sec_axis(~ (. - b) / a, name = "Logaritmos")
-  ) +
-  coord_cartesian(ylim = c(prim_min, prim_max)) +   # acota el eje primario
-  scale_x_date(
-    breaks = seq(as.Date("2000-04-01"), as.Date("2025-04-01"), by = "5 years"),
-    labels = function(x) format(x, "%Y")
-  ) +
-  labs(title = "Gráfica 3",
-       subtitle = "Diferencial de inflación y tasa de depreciación",
-       x = "Fecha", color = "Series") +
-  scale_color_manual(values = c("Tasa de depreciación (eje izq.)" = "purple",
-                                "Diferencial de inflación (eje der.)" = "darkblue")) +
-  theme_minimal() +
-  theme(
-    legend.position = c(0.36, 0.98),
-    legend.justification = c(0, 1),
-    legend.background = element_rect(fill = "white", color = "white"),
-    plot.title = element_text(hjust = 0.5),
-    plot.subtitle = element_text(hjust = 0.5),
-    panel.background = element_rect(fill = "white", color = NA),
-    plot.background = element_rect(fill = "white", color = NA),
-    axis.line = element_line(color = "black"),
-    axis.ticks = element_line(color = "black"),
-    axis.text = element_text(color = "black"),
-    panel.grid = element_blank()
-  )
-
-
-```
-
-Gráfica 3.3
+figura 3.3
 ```{r}
 
 h <- 4   # horizonte en trimestres (prueba 4, 8, 12, 20...)
@@ -3044,9 +3548,9 @@ figura_3.3
 ggsave(
   filename = "figura_3.3.png", 
   plot = figura_3.3, 
-  width = 6,       # Ancho en pulgadas
-  height = 5.2,      # Alto en pulgadas
-  dpi = 300        # Resolución de alta calidad
+  width = 6,       
+  height = 5.2,      
+  dpi = 300        
 )
 
 # ¿La pendiente es significativamente distinta de 1?
@@ -3058,7 +3562,7 @@ linearHypothesis_ok
 
 ```
 
-Figura 3.4
+figura 3.4
 ```{r}
 
 figura_3.4 <- ggplot(datos, aes(x = año, group = 1)) +
@@ -3087,27 +3591,22 @@ figura_3.4 <- ggplot(datos, aes(x = año, group = 1)) +
   theme_minimal() +
   theme(
     text = element_text(family = "serif"),
-    # Leyenda dentro del gráfico (esquina superior izquierda)
     legend.position = "bottom",
     legend.margin = margin(t = -5, unit = "pt"),
     legend.justification = c(0.5, 1),
     legend.background = element_rect(fill = "white", color = "white"),
 
-    # Título y subtítulo centrados
     plot.title = element_text(face = "bold", hjust = 0.5),
     plot.subtitle = element_text(face = "italic", hjust = 0.5),
     plot.caption = element_markdown(size = 9, hjust = 0),
 
-    # Fondo blanco
     panel.background = element_rect(fill = "white", color = NA),
     plot.background = element_rect(fill = "white", color = NA),
 
-    # Ejes negros visibles
     axis.line = element_line(color = "black"),
     axis.ticks = element_line(color = "black"),
     axis.text = element_text(color = "black"),
 
-    # Sin cuadrícula (quítalo si quieres conservarla)
     panel.grid = element_blank()
   )
  
@@ -3116,14 +3615,14 @@ figura_3.4
 ggsave(
   filename = "figura_3.4.png", 
   plot = figura_3.4, 
-  width = 6,       # Ancho en pulgadas
-  height = 4.5,      # Alto en pulgadas
-  dpi = 300        # Resolución de alta calidad
+  width = 6,       
+  height = 4.5,      
+  dpi = 300        
 )
 
 ```
 
-Gráfica 3.5: Tipo de cambio real y nominal
+figura 3.5: Tipo de cambio real y nominal
 ```{r}
 
 Ldatos <- Ldatos %>%
@@ -3167,26 +3666,21 @@ figura_3.5 <- ggplot(Ldatos, aes(x = año)) +
   theme(
     text = element_text(family = "serif"),
 
-    # Leyenda debajo del gráfico
     legend.position = "bottom",
     legend.margin = margin(t = -5, unit = "pt"),
     legend.background = element_rect(fill = "white", color = "white"),
 
-    # Título y subtítulo centrados
     plot.title    = element_text(face = "bold", hjust = 0.5),
     plot.subtitle = element_text(face = "italic", hjust = 0.5),
     plot.caption  = element_markdown(size = 9, hjust = 0),
 
-    # Fondo blanco
     panel.background = element_rect(fill = "white", color = NA),
     plot.background  = element_rect(fill = "white", color = NA),
 
-    # Ejes negros visibles
     axis.line  = element_line(color = "black"),
     axis.ticks = element_line(color = "black"),
     axis.text  = element_text(color = "black"),
 
-    # Sin cuadrícula
     panel.grid = element_blank()
   )
 
@@ -3201,61 +3695,12 @@ ggsave(
 
 ```
 
-
-Figura X
+figura 3.6
 ```{r}
 
+prim_min <- 16; prim_max <- 18   
+sec_min  <- 16.6; sec_max  <- 17.1  
 
-# Asegúrate de que los datos estén ordenados por tiempo
-Ldatos <- Ldatos %>%
-  arrange(Periodo) %>%
-  mutate(
-    # Depreciación acumulada de 4 trimestres (anual)
-    dep_anual = e - dplyr::lag(e, 1),
-    # Diferencial anual: promedio móvil de 4 trimestres (tasas anualizadas)
-    dif_anual = rollmean(dif_r, k = 1, fill = NA, align = "right")
-    # Si dif_r es tasa trimestral, usa mejor:
-    # dif_anual = rollsum(dif_r, k = 4, fill = NA, align = "right")
-  )
-
-ggplot(Ldatos, aes(x = dif_anual, y = dep_anual)) +
-  geom_point(color = "darkblue", alpha = 0.6, size = 1.8) +
-  geom_abline(aes(slope = 1, intercept = 0, linetype = "Línea de 45° (PPP relativa)"),
-              color = "black", linewidth = 0.8) +
-  geom_smooth(aes(linetype = "Ajuste OLS"), method = "lm", se = FALSE,
-              color = "purple", linewidth = 0.9, na.rm = TRUE) +
-  scale_linetype_manual(values = c("Línea de 45° (PPP relativa)" = "dashed",
-                                   "Ajuste OLS" = "solid")) +
-  labs(
-    title = "Gráfica 6",
-    subtitle = "Diferencial anual de tasas y depreciación anual acumulada",
-    x = "Diferencial anual de tasas de interés",
-    y = "Depreciación nominal anual acumulada",
-    linetype = NULL
-  ) +
-  theme_minimal() +
-  theme(
-    legend.position = "bottom",
-    plot.title = element_text(hjust = 0.5),
-    plot.subtitle = element_text(hjust = 0.5),
-    plot.caption  = element_markdown(size = 9, hjust = 0),
-    panel.background = element_rect(fill = "white", color = NA),
-    plot.background = element_rect(fill = "white", color = NA),
-    axis.line = element_line(color = "black"),
-    axis.ticks = element_line(color = "black"),
-    axis.text = element_text(color = "black"),
-    panel.grid = element_blank()
-  )
-
-```
-Figura 3.6
-```{r}
-
-# ---- Rangos deseados (ajústalos a tu gusto) ----
-prim_min <- 16; prim_max <- 18   # eje primario (izquierdo)
-sec_min  <- 16.6; sec_max  <- 17.1   # eje secundario (derecho)
-
-# Transformación lineal: sec -> primario
 a <- (prim_max - prim_min) / (sec_max - sec_min)
 b <- prim_min - a * sec_min
 
@@ -3309,14 +3754,12 @@ ggsave(
 
 ```
 
-Figura 3.7
+figura 3.7
 ```{r}
 
-# ---- Rangos deseados (ajústalos a tu gusto) ----
 prim_min <- 0.4; prim_max <- 1.7   # eje primario (izquierdo)
 sec_min  <- 0; sec_max  <- 17   # eje secundario (derecho)
 
-# Transformación lineal: sec -> primario
 a <- (prim_max - prim_min) / (sec_max - sec_min)
 b <- prim_min - a * sec_min
 
@@ -3369,7 +3812,7 @@ ggsave(
 )
 
 ```
-Figura 3.8
+figura 3.8
 ```{r}
 
 figura_3.8 <- ggplot(datos, aes(x = año, group = 1)) +
@@ -3396,27 +3839,22 @@ figura_3.8 <- ggplot(datos, aes(x = año, group = 1)) +
   theme(
     text = element_text(family = "serif"),
     
-    # Leyenda dentro del gráfico (esquina superior izquierda)
     legend.position = "bottom",
     legend.margin = margin(t = -5, unit = "pt"),
     legend.justification = c(0.5, 1),
     legend.background = element_rect(fill = "white", color = "white"),
 
-    # Título y subtítulo centrados
     plot.title = element_text(face = "bold", hjust = 0.5),
     plot.subtitle = element_text(face = "italic", hjust = 0.5),
 
-    # Fondo blanco
     panel.background = element_rect(fill = "white", color = NA),
     plot.background = element_rect(fill = "white", color = NA),
     plot.caption  = element_markdown(size = 9, hjust = 0),
 
-    # Ejes negros visibles
     axis.line = element_line(color = "black"),
     axis.ticks = element_line(color = "black"),
     axis.text = element_text(color = "black"),
 
-    # Sin cuadrícula (quítalo si quieres conservarla)
     panel.grid = element_blank()
   )
 
@@ -3430,14 +3868,12 @@ ggsave(
 )
 
 ```
-Figura 3.9
+figura 3.9
 ```{r}
 
-# ---- Rangos deseados (ajústalos a tu gusto) ----
-prim_min <- 16.5; prim_max <- 17.5   # eje primario (izquierdo)
-sec_min  <- 9.5; sec_max  <- 10.25   # eje secundario (derecho)
+prim_min <- 16.5; prim_max <- 17.5   
+sec_min  <- 9.5; sec_max  <- 10.25   
 
-# Transformación lineal: sec -> primario
 a <- (prim_max - prim_min) / (sec_max - sec_min)
 b <- prim_min - a * sec_min
 
@@ -3490,7 +3926,7 @@ ggsave(
 )
 
 ```
-Figura 3.10
+figura 3.10
 ```{r}
 
 # ---- 1. Filtro HP sobre el log del PIB ----
@@ -3503,7 +3939,7 @@ hp_usa <- hpfilter(Ldatos$y_usa, freq = 1600, type = "lambda")
 Ldatos$ciclo_mx  <- as.numeric(hp_mx$cycle)  * 100
 Ldatos$ciclo_usa <- as.numeric(hp_usa$cycle) * 100
 
-# ---- 2. Gráfica ----
+# ---- 2. figura ----
 figura_3.10 <- ggplot(Ldatos, aes(x = año, group = 1)) +
   geom_hline(yintercept = 0, color = "gray50", linewidth = 0.4) +
   geom_line(aes(y = ciclo_mx, color = "Ciclo PIB México"),
@@ -3548,21 +3984,238 @@ ggsave(
   bg = "white"
 )
 
-# ---- 3. (Opcional) Sincronía entre ciclos ----
+# ---- 3. Sincronía entre ciclos ----
 cor(Ldatos$ciclo_mx, Ldatos$ciclo_usa, use = "complete.obs")
 
 ```
 
+Estabilidad recursiva de β (Hansen-Johansen, Fig. 9 de CCH)
+```{r}
+
+estabilidad_recursiva <- function(beta_completo, t_ini = 60, n_cv = 500) {
+  T_obs <- nrow(y_mat)
+  prueba_b <- function(cj, r) blrtest(cj, H = beta_completo, r = r)@teststat
+  # Valor crítico bootstrap bajo el modelo B, como CCH escalan su figura
+  set.seed(2017)
+  cv <- quantile(valores_criticos_lr(escenario_b, rango_vecm, prueba_b, n_cv), 0.95, na.rm = TRUE)
+
+  lr_t <- sapply(t_ini:T_obs, function(t) {
+    dum <- x_mat[1:t, , drop = FALSE]; dum <- dum[, apply(dum, 2, var) > 0, drop = FALSE]
+    tryCatch({
+      cj <- ca.jo(y_mat[1:t, ], type = "trace", ecdet = "const", K = 2, dumvar = if (ncol(dum)) dum else NULL)
+      as.numeric(prueba_b(cj, rango_vecm))
+    }, error = function(e) NA_real_)
+  })
+  data.frame(obs = t_ini:T_obs, LR = lr_t, LR_escalado = lr_t / cv)
+}
+
+# [Rev. 2026-12-01] rec_b viene de la Sección 6 (escalones restringidos); esta línea lo sobrescribía
+# Original: rec_b <- estabilidad_recursiva(ajuste_b_eco$beta)
+figura_4.5 <- ggplot(rec_b, aes(fecha, LR_escalado)) + geom_line() + geom_hline(yintercept = 1, linetype = 2) +
+  labs(
+    title = "Figura 4.5",
+    subtitle = "Estabilidad recursiva de β",
+    caption = "**Fuente:** Estimaciones propias.",
+    x = "Fin de la muestra recursiva",
+    y = "LR / valor crítico bootstrap (5%)",
+    colour = NULL,
+    fill = NULL                                       
+  ) +
+  theme_minimal() +
+  theme(
+    text = element_text(family = "serif"),
+    legend.position = "bottom",
+    legend.justification = c(0.5, 1),
+    legend.margin = margin(t = -5, unit = "pt"),
+    legend.background = element_rect(fill = "white", color = "white"),
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    plot.subtitle = element_text(face = "italic", hjust = 0.5),
+    plot.caption  = ggtext::element_markdown(size = 12, hjust = 0),
+    strip.text = element_text(face = "bold"),
+    panel.background = element_rect(fill = "white", color = NA),
+    plot.background = element_rect(fill = "white", color = NA),
+    axis.line = element_line(color = "black"),
+    axis.ticks = element_line(color = "black"),
+    axis.text = element_text(color = "black"),
+    panel.grid = element_blank()
+  )
+
+figura_4.5
+ggsave("figura_4.5.png", figura_4.5, width = 8, height = 5, dpi = 300)
+
+```
+
+Relaciones de cointegración del escenario B (UIP y OUT) y sus errores de equilibrio (como la Figura 8 de CCH)
+```{r}
+
+library(patchwork)
+
+titulos_coint <- c(
+  uip_serie = "UIP: ecuación de cointegración y tipo de cambio",
+  out_serie = "OUT: ecuación de cointegración y producto",
+  uip_error = "UIP: error de equilibrio",
+  out_error = "OUT: error de equilibrio"
+)
+eje_tc      <- "Logaritmos"     
+eje_y       <- "Logaritmos"      
+eje_err_uip <- "Desviación (log)"  
+eje_err_out <- "Desviación (log)"  
+limites_err_out <- NULL                    
+quitar_eje_x_out <- FALSE                  
+color_ecuacion <- "black"
+# [Rev. 2026-12-01] tc_en_nivel y centrar_errores se definen en la Sección 0 (Bloque 7b)
+
+# [Rev. 2026-12-01] ect_b, ecuacion_uip, ecuacion_out, fechas_coint, serie_tc y z_t2 se calculan en la
+# Sección 4 (Bloque 7b) con ajuste_b_esc. Cálculo anterior, con ajuste_b_eco:
+# Original: # Error de equilibrio: ect_t = β'z_t + constante, con β de ajuste_b_eco (columnas UIP y OUT).
+# Original: #   UIP: ect = Δe - r + r* + c0    OUT: ect = y - y* + c0
+# Original: # Ecuación de cointegración (lado derecho, con la variable normalizada despejada):
+# Original: #   UIP: Δe = r - r* - c0          OUT: y = y* - c0
+# Original: b_coint <- ajuste_b_eco$beta
+# Original: z_coint <- y_mat[, vars_endogenas]                  # las filas 1:k de β siguen el orden de vars_endogenas
+# Original: const_coint <- b_coint[k + 1, c("UIP", "OUT")]      # fila k+1 = constante
+# Original: ect_b <- z_coint %*% b_coint[1:k, c("UIP", "OUT")] +
+# Original:   matrix(const_coint, nrow(z_coint), 2, byrow = TRUE)
+# Original: # La constante estimada de OUT es casi cero (los escalones sin restringir absorben el nivel), por lo que
+# Original: # y - y* + c0 queda alrededor de 7.3 (la diferencia de los logs del PIB en pesos y en dólares).
+# Original: # Al centrar, la constante se toma como la que hace que el error tenga media cero, como en la Figura 8 de CCH.
+# Original: if (centrar_errores) ect_b <- sweep(ect_b, 2, colMeans(ect_b))
+# Original: ecuacion_uip <- y_mat[, "dif_e"] - ect_b[, "UIP"]   # = r - r* - c0
+# Original: ecuacion_out <- y_mat[, "y"]     - ect_b[, "OUT"]   # = y* - c0
+
+# Original: fechas_coint <- datos_var_sub$año
+# Original: serie_tc <- if (tc_en_nivel) datos_var_sub$e else y_mat[, "dif_e"]
+
+tema_panel <- list(tema_irf, theme(plot.title = element_text(face = "bold", size = 10.5, hjust = 0.5)))
+eje_x_coint <- scale_x_date(date_breaks = "4 years", date_labels = "%Y")
+
+panel_doble_eje <- function(variable, ecuacion, titulo, nombre_izq) {
+  b <- diff(range(variable, na.rm = TRUE)) / diff(range(ecuacion, na.rm = TRUE))
+  a <- min(variable, na.rm = TRUE) - b * min(ecuacion, na.rm = TRUE)
+  ggplot(data.frame(fecha = fechas_coint, variable = variable, ecuacion = a + b * ecuacion), aes(fecha)) +
+    geom_line(aes(y = ecuacion), colour = color_ecuacion, linetype = "dashed") +
+    geom_line(aes(y = variable), colour = "black") +
+    scale_y_continuous(name = nombre_izq, sec.axis = sec_axis(~ (. - a) / b, name = NULL)) +
+    eje_x_coint + labs(title = titulo, x = NULL) + tema_panel +
+    theme(axis.text.y.right  = element_text(colour = color_ecuacion),
+          axis.ticks.y.right = element_line(colour = color_ecuacion),
+          axis.line.y.right  = element_line(colour = color_ecuacion))
+}
+
+panel_error <- function(error, titulo, nombre_eje, quitar_eje_x = FALSE) {
+  ggplot(data.frame(fecha = fechas_coint, error = error), aes(fecha, error)) +
+    geom_hline(yintercept = 0, linewidth = .3, colour = "black") +
+    geom_line(colour = "black") +
+    eje_x_coint + labs(title = titulo, x = NULL, y = nombre_eje) + tema_panel +
+    if (quitar_eje_x) theme(axis.line.x = element_blank()) else NULL
+}
+
+tema_anotacion <- Reduce(`+`, tema_irf)
+
+figura_4.6 <-
+  (panel_doble_eje(serie_tc, ecuacion_uip, titulos_coint[["uip_serie"]], eje_tc) |
+   panel_doble_eje(z_t2[, "y"], ecuacion_out, titulos_coint[["out_serie"]], eje_y)) /
+  (panel_error(ect_b[, "UIP"], titulos_coint[["uip_error"]], eje_err_uip) |
+   panel_error(ect_b[, "OUT"], titulos_coint[["out_error"]], eje_err_out, quitar_eje_x_out) +
+     coord_cartesian(ylim = limites_err_out)) +
+  plot_annotation(
+    title = "Figura 4.6",
+    subtitle = "Relaciones de cointegración y errores de equilibrio (escenario B)",
+    caption = "**Fuente:** Estimaciones propias.",
+    theme = tema_anotacion      
+  )
+figura_4.6
+ggsave("figura_4.6.png", figura_4.6, width = 10, height = 7.5, dpi = 300)
+
+```
+
+IRF a un choque de política monetaria (orden (5.1) de CCH), con bandas 16-84%
+```{r}
+
+figura_4.7 <- ggplot(irf_todas, aes(h, irf, colour = escenario, fill = escenario)) +
+  geom_ribbon(aes(ymin = lo, ymax = hi), alpha = .12, colour = NA) + geom_line() +
+  geom_hline(yintercept = 0, linewidth = .3) +
+  facet_wrap(~variable, ncol = 2, nrow = 3, scales = "free_y",
+             labeller = as_labeller(etiquetas_irf),
+             axes = "all", axis.labels = "all") +  
+  labs(
+    title = "Figura 4.7",
+    subtitle = "Respuesta a un choque de 100 p.b. en la tasa de interés",
+    caption = "**Fuente:** Estimaciones propias con bandas de 16-84 %.",
+    x = NULL,
+    y = NULL,
+    colour = NULL,
+    fill = NULL                                       
+  ) +
+  tema_irf
+figura_4.7
+ggsave("figura_4.7.png", figura_4.7, width = 8, height = 9, dpi = 300)
+
+```
+
+Respuesta de la tasa de interés doméstica (r) a distintos choques (orden (5.1) de CCH), con bandas 16-84%
+```{r}
+
+# Choques que se grafican y título de cada panel: cambia el texto de la derecha para renombrar
+# y el orden del vector para reordenar (se llenan por filas: 1-2 arriba, 3-4 en medio, 5-6 abajo).
+etiquetas_irf_r <- c(
+  p     = "Choque en precios (p)",
+  dif_e = "Choque en la depreciación (Δe)",
+  y     = "Choque en el PIB (y)",
+  r_usa = "Choque en la tasa de EE.UU. (r*)",
+  r     = "Choque en la tasa doméstica (r)",
+  y_usa = "Choque en el PIB de EE.UU. (y*)"
+)
+variable_respuesta <- "r"
+
+
+irf_r_desde <- function(A1, A2, Sigma, H = horizonte) {
+  ord <- match(orden_cholesky, vars_endogenas)
+  A1o <- A1[ord, ord]; A2o <- A2[ord, ord]
+  P <- t(chol(Sigma[ord, ord])); i <- match(variable_respuesta, orden_cholesky)
+  Phi <- array(0, c(k, k, H + 1)); Phi[, , 1] <- diag(k); Phi[, , 2] <- A1o
+  for (h in 2:H) Phi[, , h + 1] <- A1o %*% Phi[, , h] + A2o %*% Phi[, , h - 1]
+  t(sapply(names(etiquetas_irf_r), function(s) {
+    j <- match(s, orden_cholesky)
+    sapply(0:H, function(h) sum(Phi[i, , h + 1] * P[, j]))
+  }))
+}
+
+irf_r_todas <- dplyr::bind_rows(irf_escenario(ajuste_a, "A: β libre", irf_r_desde),
+                                 irf_escenario(ajuste_b_esc, "B: UIP y OUT (escalones en β)", irf_r_desde),   # [Rev. 2026-12-01] antes ajuste_b_eco
+                                 irf_escenario(ajuste_c, "C: CCH", irf_r_desde)) %>%
+  dplyr::mutate(variable = factor(variable, levels = names(etiquetas_irf_r)))
+
+figura_4.8 <- ggplot(irf_r_todas, aes(h, irf, colour = escenario, fill = escenario)) +
+  geom_ribbon(aes(ymin = lo, ymax = hi), alpha = .12, colour = NA) + geom_line() +
+  geom_hline(yintercept = 0, linewidth = .3) +
+  facet_wrap(~variable, ncol = 2, nrow = 3, scales = "free_y",
+             labeller = as_labeller(etiquetas_irf_r),
+             axes = "all", axis.labels = "all") +    # requiere ggplot2 >= 3.5.0
+  labs(
+    title = "Figura 4.8",
+    subtitle = "Respuesta de la tasa de interés doméstica a choques de 1 d.e.",
+    caption = "**Fuente:** Estimaciones propias con bandas de 16-84 %.",
+    x = NULL, y = NULL, colour = NULL, fill = NULL
+  ) +
+  tema_irf
+figura_4.8
+ggsave("figura_4.8.png", figura_4.8, width = 8, height = 9, dpi = 300)
+
+```
+
+
+
+
+
+
+
 Series en niveles
 ```{r}
 
-# install.packages(c("patchwork", "ggtext"))
-library(dplyr)
-library(ggplot2)
 library(patchwork)
 library(ggtext)
 
-# ---- 1. Series y fechas (inicio en 2000T4) ----
 series_interes <- c("p", "y", "r", "m", "y_usa", "p_usa",
                     "r_usa", "wti", "pp_usa", "e", "ted")
 
@@ -3572,8 +4225,7 @@ if (length(faltan) > 0)
 
 fechas <- seq(as.Date("2000-10-01"), by = "quarter", length.out = nrow(datos))
 
-# ---- 2. Colores y etiquetas del eje vertical en niveles (ajústalos según tus unidades) ----
-series_mexico <- c("p", "y", "r", "m", "e") # en rojo; el resto en azul oscuro
+series_mexico <- c("p", "y", "r", "m", "e") 
 
 etiqueta_y <- c(
   p      = "Índice",
@@ -3589,7 +4241,7 @@ etiqueta_y <- c(
   ted    = "Puntos porcentuales"
 )
 
-# ---- 3. Función: una gráfica por serie ----
+# ---- 3. Función: una figura por serie ----
 grafica_serie <- function(serie) {
   df_serie <- data.frame(fecha = fechas, valor = as.numeric(datos[[serie]]))
   color <- if (serie %in% series_mexico) "darkred" else "darkblue"
@@ -3638,18 +4290,18 @@ arma_panel <- function(series, titulo, subtitulo, fuente = texto_fuente) {
 
 panel_1 <- arma_panel(
   series_interes[1:6],
-  "<b>Gráfica A1</b>",
+  "<b>figura A1</b>",
   "<i>Series en niveles (1 de 2)</i>"
 )
 
 panel_2 <- arma_panel(
   series_interes[7:11],
-  "<b>Gráfica A1</b>",
+  "<b>figura A1</b>",
   "<i>Series en niveles (2 de 2)</i>"
 )
 
-ggsave("Gráficas_A1.1.png", panel_1, width = 6.4, height = 8, dpi = 300, bg = "white")
-ggsave("Gráficas_A1.2.png", panel_2, width = 6.4, height = 8, dpi = 300, bg = "white")
+ggsave("figura_A1.1.png", panel_1, width = 6.4, height = 8, dpi = 300, bg = "white")
+ggsave("figura_A1.2.png", panel_2, width = 6.4, height = 8, dpi = 300, bg = "white")
 
 panel_1
 panel_2
@@ -3659,12 +4311,6 @@ panel_2
 
 Todas las series en logaritmos
 ```{r}
-
-install.packages(c("patchwork", "ggtext"))
-library(dplyr)
-library(ggplot2)
-library(patchwork)
-library(ggtext)
 
 # ---- 1. Series y fechas (inicio en 2000T4) ----
 series_interes <- c("p", "y", "r", "m", "y_usa", "p_usa",
@@ -3676,12 +4322,9 @@ if (length(faltan) > 0)
 
 fechas <- seq(as.Date("2000-10-01"), by = "quarter", length.out = nrow(Ldatos))
 
-# ---- 2. Colores y etiquetas del eje vertical (ajústalos si hace falta) ----
-series_mexico <- c("p", "y", "r", "m", "e")            # en rojo; el resto en azul oscuro
+series_mexico <- c("p", "y", "r", "m", "e")            
 etiqueta_y <- c(r = "Porcentaje", r_usa = "Porcentaje", ted = "Porcentaje")
-# Las series que no estén en 'etiqueta_y' usan "Logaritmo"
 
-# ---- 3. Función: una gráfica por serie ----
 grafica_serie <- function(serie) {
   datos <- data.frame(fecha = fechas, valor = as.numeric(Ldatos[[serie]]))
   color <- if (serie %in% series_mexico) "darkred" else "darkblue"
@@ -3709,7 +4352,6 @@ grafica_serie <- function(serie) {
 
 graficas <- setNames(lapply(series_interes, grafica_serie), series_interes)
 
-# ---- 4. Dos imágenes: 6 series y 5 series (cuadrícula 3 filas x 2 columnas) ----
 texto_fuente <- "**Fuente:** Elaboración propia con datos de INEGI, Banco de México y Reserva Federal."
 
 arma_panel <- function(series, titulo, subtitulo, fuente = texto_fuente) {
@@ -3730,18 +4372,18 @@ arma_panel <- function(series, titulo, subtitulo, fuente = texto_fuente) {
 
 panel_1 <- arma_panel(
   series_interes[1:6],
-  "<b>Gráfica A2</b>",
+  "<b>figura A2</b>",
   "<i>Series en logaritmos (1 de 2)</i>"
 )
 
 panel_2 <- arma_panel(
   series_interes[7:11],
-  "<b>Gráfica A2</b>",
+  "<b>figura A2</b>",
   "<i>Series en logaritmos (2 de 2)</i>"
 )
 
-ggsave("Gráfica_A2.1.png", panel_1, width = 6.4, height = 8, dpi = 300, bg = "white")
-ggsave("Gráfica_A2.2.png", panel_2, width = 6.4, height = 8, dpi = 300, bg = "white")
+ggsave("figura_A2.1.png", panel_1, width = 6.4, height = 8, dpi = 300, bg = "white")
+ggsave("figura_A2.2.png", panel_2, width = 6.4, height = 8, dpi = 300, bg = "white")
 
 panel_1
 panel_2
@@ -3751,13 +4393,6 @@ panel_2
 Series en diferencias
 ```{r}
 
-# install.packages(c("patchwork", "ggtext"))
-library(dplyr)
-library(ggplot2)
-library(patchwork)
-library(ggtext)
-
-# ---- 1. Series y fechas (inicio en 2000T4) ----
 series_interes <- c("p", "y", "r", "m", "y_usa", "p_usa",
                     "r_usa", "wti", "pp_usa", "e", "ted")
 
@@ -3767,7 +4402,6 @@ if (length(faltan) > 0)
 
 fechas <- seq(as.Date("2000-10-01"), by = "quarter", length.out = nrow(Ddatos))
 
-# ---- 2. Colores y etiquetas del eje vertical en diferencias (ajústalos si hace falta) ----
 series_mexico <- c("p", "y", "r", "m", "e") # en rojo; el resto en azul oscuro
 
 etiqueta_y <- c(
@@ -3784,7 +4418,6 @@ etiqueta_y <- c(
   ted    = "Puntos porcentuales"
 )
 
-# ---- 3. Función: una gráfica por serie ----
 grafica_serie <- function(serie) {
   df_serie <- data.frame(fecha = fechas, valor = as.numeric(Ddatos[[serie]]))
   color <- if (serie %in% series_mexico) "darkred" else "darkblue"
@@ -3813,7 +4446,6 @@ grafica_serie <- function(serie) {
 
 graficas <- setNames(lapply(series_interes, grafica_serie), series_interes)
 
-# ---- 4. Dos imágenes: 6 series y 5 series (cuadrícula 3 filas x 2 columnas) ----
 texto_fuente <- "**Fuente:** Elaboración propia con datos de INEGI, Banco de México y Reserva Federal."
 
 arma_panel <- function(series, titulo, subtitulo, fuente = texto_fuente) {
@@ -3834,28 +4466,20 @@ arma_panel <- function(series, titulo, subtitulo, fuente = texto_fuente) {
 
 panel_1 <- arma_panel(
   series_interes[1:6],
-  "<b>Gráfica A3</b>",
+  "<b>figura A3</b>",
   "<i>Series en diferencias (1 de 2)</i>"
 )
 
 panel_2 <- arma_panel(
   series_interes[7:11],
-  "<b>Gráfica A3</b>",
+  "<b>figura A3</b>",
   "<i>Series en diferencias (2 de 2)</i>"
 )
 
-ggsave("Gráficas_A3.1.png", panel_1, width = 6.4, height = 8, dpi = 300, bg = "white")
-ggsave("Gráficas_A3.2.png", panel_2, width = 6.4, height = 8, dpi = 300, bg = "white")
+ggsave("figura_A3.1.png", panel_1, width = 6.4, height = 8, dpi = 300, bg = "white")
+ggsave("figura_A3.2.png", panel_2, width = 6.4, height = 8, dpi = 300, bg = "white")
 
 panel_1
 panel_2
 
 ```
-
-
-
-
-
-
-
-
